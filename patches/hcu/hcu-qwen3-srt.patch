@@ -1,0 +1,26 @@
+--- a/hcu_sglang/models/qwen/qwen3_source.py
++++ b/hcu_sglang/models/qwen/qwen3_source.py
+@@ -18,6 +18,7 @@
+ import torch
+ import sglang.srt.models.qwen3 as upstream
+ from sglang.srt.runtime_context import get_server_args
++from sglang.srt.models.utils import apply_qk_norm
+ from sglang.srt.layers.rotary_embedding import RotaryEmbedding
+ from hcu_sglang.utils.detection import is_hcu
+ 
+@@ -128,6 +129,7 @@
+         attention_bias: bool = False,
+         prefix: str = "",
+         alt_stream: Optional[torch.cuda.Stream] = None,
++        enable_prefill_qk_norm_rope: bool = False,
+     ) -> None:
+         torch.nn.Module.__init__(self)
+         self.hidden_size = hidden_size
+@@ -201,6 +203,7 @@
+             prefix=add_prefix("attn", prefix),
+         )
+         self.alt_stream = alt_stream
++        self.use_prefill_qk_norm_rope = False
+         self.page_size = 64
+         self.layer_id = layer_id
+         if get_server_args().kv_cache_dtype == "fp8_e4m3":

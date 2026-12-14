@@ -1,0 +1,11 @@
+--- a/python/sglang/srt/layers/dual_gemm.py
++++ b/python/sglang/srt/layers/dual_gemm.py
+@@ -34,7 +34,7 @@
+         gate_up_proj: "MergedColumnParallelLinear",
+         hidden_size: int,
+     ) -> Optional["DualGemmQuantMode"]:
+-        if not is_cuda():
++        if not is_cuda() or torch.version.hip is not None:
+             return None
+ 
+         from sglang.kernels.ops.gemm.cutedsl_dual_gemm import (

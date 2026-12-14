@@ -1,0 +1,252 @@
+--- a/hcu_sglang/layers/moe/alignment.py
++++ b/hcu_sglang/layers/moe/alignment.py
+@@ -36,7 +36,12 @@
+     from sglang.kernels.ops.moe import moe_align_block_size as sgl_moe_align_block_size
+ 
+ if _is_hcu:
+-    from lightop import moe as op
++    try:
++        import lightop.moe as op
++    except ModuleNotFoundError as exc:
++        if exc.name != "lightop.moe":
++            raise
++        from lightop import op
+ 
+ if _is_cuda:
+     from sglang.kernels.ops.moe.moe_align_small_numel import (
+@@ -421,11 +426,9 @@
+     # spelling also changed between the two builds (``Is_EP`` vs ``is_ep``).
+     align_op = getattr(op, "moe_align_block_size_out", None)
+     if align_op is None:
+-        # Newer LightOP moved the wrapper into its public MoE API.
+-        try:
+-            from lightop.moe import moe_align_block_size_out as align_op
+-        except ImportError:
+-            align_op = op.moe_align_block_size
++        if not num_token:
++            sorted_ids.fill_(topk_ids.numel())
++        align_op = op.moe_align_block_size
+     align_op(
+         topk_ids,
+         num_experts,
+--- a/hcu_sglang/layers/quantization/compressed_int8.py
++++ b/hcu_sglang/layers/quantization/compressed_int8.py
+@@ -16,7 +16,6 @@
+ from hcu_sglang.utils.detection import is_hcu
+ from hcu_sglang.layers.quantization import quant_ops as ops
+ from hcu_sglang.layers.quantization.cache_config import W8a8GetCacheJSON
+-from lightop.quant import per_token_quant_int8
+ 
+ _use_fused_rms_quant = get_bool_env_var("SGLANG_USE_LEGACY_FUSED_RMS_QUANT")
+ _use_fused_silu_mul_quant = get_bool_env_var("SGLANG_USE_FUSED_SILU_MUL_QUANT")
+@@ -243,7 +242,12 @@
+             qwen_rms_int8.take_prequantized_input(layer, x)
+             if qwen_rms_int8.enabled else None
+         )
+-        x_q, x_scale = fused if fused is not None else per_token_quant_int8(x)
++        if fused is not None:
++            x_q, x_scale = fused
++        else:
++            from lightop.quant import per_token_quant_int8
++
++            x_q, x_scale = per_token_quant_int8(x)
+ 
+     # return quant_ops.custom_scaled_mm(x_q, layer.weight, x_scale, layer.weight_scale, out_dtype=x.dtype, bias=bias)
+ 
+--- a/hcu_sglang/layers/attention/current_dsa/indexer.py
++++ b/hcu_sglang/layers/attention/current_dsa/indexer.py
+@@ -105,7 +105,6 @@
+ from hcu_sglang.layers.attention.current_dsa.gate_scale import fused_get_logits_head_gate_triton, prefill_gate_k1
+ from hcu_sglang.mem_cache.dsa_index_cache_mode import IndexKCacheMode
+ from hcu_sglang.models.deepseek.current_v4.hcu_backend.hcu_cp_utils import cp_all_gather_rerange_output
+-from lightop import attention as lightop_attention, kvcache as lightop_kvcache
+ from hcu_sglang.layers.attention.current_dsa.mqa_logits_utils import mqa_logits_free_mem_bytes, mqa_logits_budget_bytes, mqa_logits_free_mem_fraction, mqa_logits_should_chunk, mqa_logits_static_budget_bytes
+ 
+ 
+@@ -118,6 +117,8 @@
+     schedule_metadata: Optional[torch.Tensor],
+     max_seq_len: int,
+ ) -> torch.Tensor:
++    from lightop import attention as lightop_attention
++
+     return lightop_attention.paged_mqa_logits(
+         q.unsqueeze(1),
+         kv_cache,
+@@ -139,6 +140,8 @@
+     *,
+     clean_logit: bool = True,
+ ) -> torch.Tensor:
++    from lightop import attention as lightop_attention
++
+     return lightop_attention.mqa_logits(
+         q,
+         kv,
+@@ -540,6 +543,8 @@
+         hadamard_scale = self.head_dim**-0.5
+         write_buffer = pool.get_index_k_with_scale_write_buffer(layer_id=layer_id)
+         write_loc = self._get_index_k_write_loc(pool, layer_id, out_cache_loc)
++        from lightop import kvcache as lightop_kvcache
++
+         result = lightop_kvcache.fuse_qk_quant_and_store_index_k_cache(
+             query,
+             key,
+@@ -994,6 +999,8 @@
+             if key.ndim == 2:
+                 key = key.view(key.shape[0], -1, self.head_dim)
+ 
++            from lightop import attention as lightop_attention
++
+             lightop_attention.fuse_layernorm_rotary_embedding(
+                 positions,
+                 query,
+@@ -2578,6 +2585,8 @@
+ 
+             write_buffer = pool.get_index_k_with_scale_write_buffer(layer_id=layer_id)
+             write_loc = self._get_index_k_write_loc(pool, layer_id, out_cache_loc)
++            from lightop import kvcache as lightop_kvcache
++
+             lightop_kvcache.fuse_act_quant_and_store_index_k_cache(
+                 key,
+                 write_buffer,
+--- a/hcu_sglang/layers/moe/deepep_current.py
++++ b/hcu_sglang/layers/moe/deepep_current.py
+@@ -22,8 +22,6 @@
+ from dataclasses import dataclass
+ from typing import TYPE_CHECKING, List, NamedTuple, Optional, Tuple, Union
+ 
+-from lightop.quant import per_token_quant_fp8, per_token_quant_int8
+-
+ from hcu_sglang.utils.detection import is_hcu
+ from sglang.srt.environ import envs
+ from sglang.srt.eplb.expert_distribution import get_global_expert_distribution_recorder
+@@ -1037,6 +1035,8 @@
+ 
+             hidden_states = triton_per_token_quant_int8(hidden_states)
+         elif _is_hcu and self.quant_config.get("hcu_w4a8_int8_dispatch", False):
++            from lightop.quant import per_token_quant_int8
++
+             hidden_states = per_token_quant_int8(hidden_states)
+         elif (
+             _deepgemm_is_selected()
+@@ -1057,10 +1057,14 @@
+             _is_hcu and self.deepep_output_dtype == DispatcherOutputDtype.BF16
+         ):
+             if _use_fp8_w8a8_moe:
++                from lightop.quant import per_token_quant_fp8
++
+                 hidden_states = per_token_quant_fp8(hidden_states)
+             elif _use_marlin_w16a16_moe:
+                 pass
+             else:
++                from lightop.quant import per_token_quant_int8
++
+                 hidden_states = per_token_quant_int8(hidden_states)
+         else:
+             backend = get_moe_runner_backend()
+--- a/hcu_sglang/layers/moe/deepep_fp8.py
++++ b/hcu_sglang/layers/moe/deepep_fp8.py
+@@ -33,11 +33,15 @@
+ except ImportError:
+     from sglang.srt.utils.offloader import get_offloader
+ from sglang.srt.layers.moe.moe_runner.deep_gemm import copy_list_to_gpu_no_ce
+-from lightop import moe as lightop_op
+-from lightop.activation import fuse_silu_mul_fp8_quant, fuse_silu_mul_fp8_quant_ep
+-from deepgemm import m_grouped_fp8_gemm_nt_contiguous
+ from compressed_tensors.quantization import QuantizationStrategy
+ 
++try:
++    import lightop.moe as lightop_op
++except ModuleNotFoundError as exc:
++    if exc.name != "lightop.moe":
++        raise
++    lightop_op = None
++
+ _is_hcu = is_hcu()
+ _use_deepgemm_moe = get_bool_env_var("SGLANG_USE_DEEPGEMM_MOE")
+ _use_fp8_w8a8_moe = get_bool_env_var("SGLANG_USE_FP8_W8A8_MOE")
+@@ -137,6 +141,7 @@
+     # the same copy path as long as scales are per-token fp32.
+     return (
+         _use_lightop_ep_scatter
++        and hasattr(lightop_op, "ep_scatter")
+         and recv_x.element_size() == 1
+         and output_tensor.element_size() == 1
+         and recv_x_scale is not None
+@@ -383,6 +388,9 @@
+     self,
+     dispatch_output: DeepEPNormalDispatchOutput,
+ ):
++    from deepgemm import m_grouped_fp8_gemm_nt_contiguous
++    from lightop.activation import fuse_silu_mul_fp8_quant
++
+     (
+         hidden_states,
+         hidden_states_scale,
+@@ -584,6 +592,7 @@
+     )
+ 
+     from deepgemm import m_grouped_fp8_gemm_nt_masked
++    from lightop.activation import fuse_silu_mul_fp8_quant_ep
+ 
+     m_grouped_fp8_gemm_nt_masked(
+         (hidden_states, hidden_states_scale.contiguous()),
+--- a/hcu_sglang/layers/quantization/fp8_block.py
++++ b/hcu_sglang/layers/quantization/fp8_block.py
+@@ -13,15 +13,15 @@
+ # limitations under the License.
+ 
+ from __future__ import annotations
+-from typing import Callable, List, Optional
++from typing import TYPE_CHECKING, Callable, List, Optional
+ import torch
+ from torch.nn import Module
+-from lightop import gemm_ops as quant_ops
+-from lightop.gemm_ops import BlockSize
+-from lightop.quant import per_token_group_quant_fp8 as per_token_group_quant_fp8_hcu
+ from sglang.srt.layers.quantization import fp8_utils as N, fp8 as P
+ from hcu_sglang.utils.detection import is_hcu
+ 
++if TYPE_CHECKING:
++    from lightop.gemm_ops import BlockSize
++
+ _is_hcu = is_hcu()
+ 
+ def _dispatch_auto_backend() -> Callable:
+@@ -66,6 +66,9 @@
+ ) -> torch.Tensor:
+     input_2d = input.view(-1, input.shape[-1])
+     output_shape = [*input.shape[:-1], weight.shape[1]]
++    from lightop.gemm_ops import BlockSize
++    from lightop.quant import per_token_group_quant_fp8 as per_token_group_quant_fp8_hcu
++
+     q_input, input_scale = per_token_group_quant_fp8_hcu(
+         input_2d, block_size[1], column_major_scales=False
+     )
+@@ -97,6 +100,8 @@
+     assert A.shape[1] == B.shape[0]
+     m, k = A.shape
+     _, n = B.shape
++    from lightop import gemm_ops as quant_ops
++
+     _, d = quant_ops.hipblaslt_w8a8_blockwise_gemm(
+         A, B, As, Bs, m, n, k, "NN", output_dtype, block_size, None
+     )
+--- a/hcu_sglang/layers/quantization/fp8_quant.py
++++ b/hcu_sglang/layers/quantization/fp8_quant.py
+@@ -18,7 +18,6 @@
+ 
+ from typing import Optional
+ import torch
+-from lightop.quant import per_token_quant_fp8 as lightop_per_token_quant_fp8
+ from sglang.kernels.ops.quantization import fp8_kernel as native_quant
+ from hcu_sglang.utils.detection import is_hcu
+ 
+@@ -96,6 +95,8 @@
+ 
+                 used_inverse = try_token_inverse(input, output, scale)
+             if not used_inverse:
++                from lightop.quant import per_token_quant_fp8 as lightop_per_token_quant_fp8
++
+                 output, scale = lightop_per_token_quant_fp8(
+                     input,
+                     dtype=output.dtype,

@@ -1,0 +1,43 @@
+--- a/sglang_omni/models/nemotron_diarization/model.py
++++ b/sglang_omni/models/nemotron_diarization/model.py
+@@ -11,6 +11,7 @@
+ 
+ from collections import OrderedDict
+ from collections.abc import Generator
++from functools import cache
+ from threading import local
+ 
+ import torch
+@@ -23,12 +24,17 @@
+ from sglang_omni.models.nemotron_diarization.speaker_cache import SpeakerCache
+ from sglang_omni.utils.device import device_guard, supports_device_streams
+ 
+-# note (Richard Wang): Use deterministic compiler reductions without changing other models.
+-compiled_flex_attention = torch.compile(
+-    flex_attention,
+-    dynamic=True,
+-    options={"deterministic": True, "triton.autotune_pointwise": False},
+-)
++
++@cache
++def get_compiled_flex_attention():
++    # note (Richard Wang): Use deterministic compiler reductions without changing other models.
++    return torch.compile(
++        flex_attention,
++        dynamic=True,
++        options={"deterministic": True, "triton.autotune_pointwise": False},
++    )
++
++
+ MASK_BLOCK_FRAMES = 128
+ 
+ 
+@@ -190,7 +196,7 @@
+         q, k = rotary(q, k)
+         # note (Richard Wang): Tile by window length only and keep the 64-row FP32 summation order.
+         block_rows = 16 if hidden_states.shape[1] < MASK_BLOCK_FRAMES else 64
+-        attention_output = compiled_flex_attention(
++        attention_output = get_compiled_flex_attention()(
+             q, k, v, block_mask=mask, kernel_options={"BLOCK_M": block_rows}
+         )
+         return self.out_proj(

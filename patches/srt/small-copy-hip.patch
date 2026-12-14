@@ -1,0 +1,11 @@
+--- a/python/sglang/kernels/ops/memory/small_copy.py
++++ b/python/sglang/kernels/ops/memory/small_copy.py
+@@ -63,7 +63,7 @@
+         torch.float64,
+     )
+     device = dsts[0].device
+-    if device.type != "cuda":
++    if device.type != "cuda" or torch.version.hip is not None:
+         return False
+     sizes, cols, src_strides, dst_strides, bit_widths = [], [], [], [], []
+     src_ranges, dst_ranges = [], []

@@ -1,0 +1,556 @@
+diff --git a/hcu_sglang/forward_batch.py b/hcu_sglang/forward_batch.py
+index 97e7a30..1696ebe 100644
+--- a/hcu_sglang/forward_batch.py
++++ b/hcu_sglang/forward_batch.py
+@@ -6,7 +6,7 @@ if TYPE_CHECKING:
+     from sglang.srt.model_executor.forward_batch_info import ForwardMode
+     from sglang.srt.layers.logits_processor import LogitsProcessorOutput
+     from sglang.srt.managers.schedule_batch import ScheduleBatch
+-    from sglang.srt.mem_cache.kv_loc_plan import Cols, KVLocPlan
++    from sglang.srt.mem_cache.kv.alloc.iteration_ids import Cols, IterationIds
+     from sglang.srt.model_executor.model_runner import ModelRunner
+ 
+ from sglang.srt.model_executor import forward_batch_info as N
+@@ -22,6 +22,20 @@ def _pin_host_metadata(device):
+     return _is_hcu and N.is_pin_memory_available(device)
+ 
+ 
++def bind_iteration_ids(batch, model_runner, iteration_ids, kv_loc_plan, write_cols):
++    if iteration_ids is not None and kv_loc_plan is not None:
++        raise ValueError("Specify only one of iteration_ids and kv_loc_plan")
++    plan = iteration_ids if iteration_ids is not None else kv_loc_plan
++    runner_ids = (
++        model_runner.runner_ids
++        if hasattr(model_runner, "runner_ids")
++        else model_runner.kv_index_translator
++    )
++    if plan is None:
++        plan = runner_ids.own_plan(batch)
++    plan.bind(batch, runner_ids, cols=write_cols)
++
++
+ class ForwardBatchMethods:
+     def init_mlp_sync_metadata(
+         self,
+@@ -144,7 +158,8 @@ class ForwardBatchMethods:
+         return_hidden_states_before_norm: bool,
+         extend_position_info=None,
+         spec_mrope_positions: Optional[N.torch.Tensor] = None,
+-        kv_loc_plan: Optional[KVLocPlan] = None,
++        iteration_ids: Optional[IterationIds] = None,
++        kv_loc_plan=None,
+         write_cols: Optional[Cols] = None,
+         defer_device_metadata: bool = False,
+     ):
+@@ -330,10 +345,7 @@ class ForwardBatchMethods:
+             device,
+         )
+ 
+-        translator = model_runner.kv_index_translator
+-        if kv_loc_plan is None:
+-            kv_loc_plan = translator.own_plan(ret)
+-        kv_loc_plan.bind(ret, translator, cols=write_cols)
++        bind_iteration_ids(ret, model_runner, iteration_ids, kv_loc_plan, write_cols)
+ 
+         if N.envs.SGLANG_KV_CANARY_ENABLE_TOKEN_ORACLE.get():
+             hashed = N._hash_rids_to_tensor(
+diff --git a/hcu_sglang/prefill_admission.py b/hcu_sglang/prefill_admission.py
+index 63ab40e..655e2f4 100644
+--- a/hcu_sglang/prefill_admission.py
++++ b/hcu_sglang/prefill_admission.py
+@@ -34,6 +34,17 @@ class _PrefillAdmission:
+ 
+ 
+ class PrefillAdder(N.PrefillAdder):
++    @staticmethod
++    def _replay_len(req: Req, prefix_len: int) -> int:
++        if (
++            N.get_exec().features.enable_encoder_swa_bounded_replay
++            and encoder_swa_replay.resets_swa_window(req)
++        ):
++            return encoder_swa_replay.replay_len(prefix_len)
++        return 0
++
++
++class LegacyPrefillAdder(PrefillAdder):
+     def _check_prefill_budget(
+         self,
+         req: Req,
+@@ -112,14 +123,6 @@ class PrefillAdder(N.PrefillAdder):
+             self.reprocessed_log_hit_tokens += prefix_len
+             self.reprocessed_log_input_tokens += raw_extend_input_len
+ 
+-    def _replay_len(self, req: Req, prefix_len: int) -> int:
+-        if (
+-            N.get_exec().features.enable_encoder_swa_bounded_replay
+-            and encoder_swa_replay.resets_swa_window(req)
+-        ):
+-            return encoder_swa_replay.replay_len(prefix_len)
+-        return 0
+-
+     def _account_prefill_cache_admission(self, req: Req, prefix_len: int) -> None:
+         if req.retracted_stain:
+             # Retraction attribution is intentionally omitted for now; discard
+@@ -706,4 +709,5 @@ def register_hooks():
+     if not is_hcu():
+         return
+     from sglang.srt.plugins.hook_registry import HookRegistry, HookType
+-    HookRegistry.register("sglang.srt.managers.schedule_policy.PrefillAdder", PrefillAdder, HookType.REPLACE)
++    adder = PrefillAdder if hasattr(N.PrefillAdder, "_prefill_charge") else LegacyPrefillAdder
++    HookRegistry.register("sglang.srt.managers.schedule_policy.PrefillAdder", adder, HookType.REPLACE)
+diff --git a/hcu_sglang/prefill_memory_budget.py b/hcu_sglang/prefill_memory_budget.py
+index fe14a1e..2b17847 100644
+--- a/hcu_sglang/prefill_memory_budget.py
++++ b/hcu_sglang/prefill_memory_budget.py
+@@ -12,6 +12,7 @@
+ # limitations under the License.
+ 
+ from __future__ import annotations
++from collections.abc import Mapping
+ from sglang.srt.mem_cache import prefill_budget as N
+ from hcu_sglang.utils.detection import is_hcu
+ 
+@@ -23,11 +24,19 @@ def PrefillBudget_check_prefill(
+     total_tokens: int,
+     max_new_tokens: int,
+     input_tokens: int,
+-    swa_host_hit_length: int,
+     chunk_limit: int | None,
++    window_host_hit_lengths: Mapping[str, int] | None = None,
++    state_slots: int = 0,
++    request_rows: int = 0,
++    chunk_align: int | None = None,
++    host_hit_tokens: int = 0,
++    held_state_slots: int = 0,
++    swa_host_hit_length: int = 0,
+     auxiliary_swa_host_hit_length: int = 0,
+ ) -> tuple[bool, int | None]:
+     """Return admission feasibility and a memory bound on the requested chunk."""
++    if state_slots:
++        total_tokens += state_slots * self.state_slot_cost
+     return (
+         (True, chunk_limit)
+         if total_tokens < self.remaining_total
+@@ -42,24 +51,37 @@ def SWAPrefillBudget_check_prefill(
+     total_tokens: int,
+     max_new_tokens: int,
+     input_tokens: int,
+-    swa_host_hit_length: int,
+     chunk_limit: int | None,
++    window_host_hit_lengths: Mapping[str, int] | None = None,
++    state_slots: int = 0,
++    request_rows: int = 0,
++    chunk_align: int | None = None,
++    host_hit_tokens: int = 0,
++    held_state_slots: int = 0,
++    swa_host_hit_length: int = 0,
+     auxiliary_swa_host_hit_length: int = 0,
+ ) -> tuple[bool, int | None]:
++    if state_slots:
++        total_tokens += state_slots * self.state_slot_cost
+     if total_tokens >= self.remaining_total:
+         return False, None
++    prefix_tokens = input_tokens - extend_input_len
++    windowed = hasattr(type(self), "remaining_window_tokens")
++    if windowed:
++        if N.is_cp_sharded_padded():
++            extend_input_len = N.get_cp_sharded_padded_allocation_tokens(
++                extend_input_len, prefix_tokens=prefix_tokens
++            )
++        hits = {"window_host_hit_lengths": window_host_hit_lengths}
++        remaining = self.remaining_window_tokens
++    else:
++        hits = {"swa_host_hit_length": swa_host_hit_length}
++        remaining = self.remaining_swa
+     extend_input_len = self.ceil_paged_tokens(extend_input_len)
+     needed = self.swa_tokens(
+-        extend_input_len,
+-        max_new_tokens,
+-        chunk_limit=chunk_limit,
+-        swa_host_hit_length=swa_host_hit_length,
+-    )
+-    fits = (
+-        needed <= self.remaining_swa
+-        if self.req_ring
+-        else needed < self.remaining_swa
++        extend_input_len, max_new_tokens, chunk_limit=chunk_limit, **hits
+     )
++    fits = needed <= remaining if self.req_ring else needed < remaining
+     if fits:
+         return True, chunk_limit
+     # Only permanent shortfalls may shrink a chunk. Transient pressure waits
+@@ -69,9 +91,17 @@ def SWAPrefillBudget_check_prefill(
+         extend_input_len,
+         max_new_tokens,
+         chunk_limit=chunk_limit,
+-        swa_host_hit_length=swa_host_hit_length,
++        **hits,
+     ):
+-        cap = self._chunk_cap(max_new_tokens, swa_host_hit_length)
++        if windowed:
++            cap = self._chunk_cap(
++                max_new_tokens, window_host_hit_lengths, prefix_tokens=prefix_tokens
++            )
++            if chunk_align:
++                granule = N.chunk_granule(self.page_size, chunk_align)
++                cap = cap // granule * granule
++        else:
++            cap = self._chunk_cap(max_new_tokens, swa_host_hit_length)
+     if chunk_limit is None or cap <= 0:
+         return False, None
+     return True, min(chunk_limit, cap)
+diff --git a/hcu_sglang/prefill_request.py b/hcu_sglang/prefill_request.py
+index 142ae5c..49ec05f 100644
+--- a/hcu_sglang/prefill_request.py
++++ b/hcu_sglang/prefill_request.py
+@@ -66,6 +66,7 @@ class Req(N.Req):
+         extra_key: N.Optional[str] = None,
+         routing_key: N.Optional[str] = None,
+         dimensions: N.Optional[int] = None,
++        encoding_format: N.Optional[str] = None,
+         http_worker_ipc: N.Optional[str] = None,
+         time_stats: N.Optional[
+             N.Union[APIServerReqTimeStats, DPControllerReqTimeStats]
+@@ -160,6 +161,10 @@ class Req(N.Req):
+ 
+         self.extra_key = extra_key
+         self.cache_salt = cache_salt or None
++        self._user_cache_salt = self.cache_salt
++        self._think_start_match_len = 0
++        self.page_guard_state = None
++        self.uocr_doc = None
+         self.lora_id = lora_id
+         self.routing_key = routing_key
+ 
+@@ -182,6 +187,9 @@ class Req(N.Req):
+         # External KV abort cleanup state. Each action is independently
+         # retryable so a request can move between scheduler queues without
+         # losing progress when an asynchronous cleanup step fails.
++        self.exit_via = None
++        self.send_via = None
++        self.defer_output = False
+         self.external_kv_abort_requested = False
+         self.external_kv_pending_chunk_cleared = False
+         self.external_kv_linker_released = False
+@@ -230,6 +238,7 @@ class Req(N.Req):
+         self.best_match_node: N.Any = None
+         # Per-component host hit lengths split off from host_hit_length:
+         self.host_hit_length = 0
++        self.matched_window_host_hit_lengths = {}
+         self.swa_host_hit_length = 0
+         self.mamba_host_hit_length = 0
+         # The branching point seqlen to track mamba state. If set, given by prefix
+@@ -274,6 +283,9 @@ class Req(N.Req):
+         # Whether or not if it is chunked. It increments whenever
+         # it is chunked, and decrement whenever chunked request is
+         # processed.
++        self.inflight_steps = 0
++        self.prefill_weight_versions = None
++        self.detokenize_header_sent = False
+         self.inflight_middle_chunks = 0
+ 
+         # For retraction
+@@ -390,6 +402,7 @@ class Req(N.Req):
+ 
+         # The number of times this request has been retracted / preempted.
+         self.retraction_count = 0
++        self.request_stats_retraction_count = None
+         self.retraction_mb_id = None
+ 
+         # For observability
+@@ -438,6 +451,7 @@ class Req(N.Req):
+         self.tmp_end_idx: int = -1
+         # Decode-side cached-prefix length; base of the staging chunk grid
+         # (start_send_idx starts here but advances with every send).
++        self.linker_offload_skip_prefix_len = 0
+         # None until bootstrap pops it off the sender: the prefill bootstrap
+         # treats None as "not resolved yet", so a 0 here silently pins every
+         # request's decode prefix to 0.
+@@ -459,6 +473,7 @@ class Req(N.Req):
+ 
+         # For Matryoshka embeddings
+         self.dimensions = dimensions
++        self.encoding_format = encoding_format
+ 
+         # Beam search overlay: leader and internal members share one BeamGroup.
+         self.beam_group = None
+@@ -519,6 +534,10 @@ class Req(N.Req):
+             self.multimodal_inputs = image_inputs
+         else:
+             self.multimodal_inputs.merge(image_inputs)
++        if hasattr(self, "bind_multimodal_cache_namespace") and hasattr(
++            self.multimodal_inputs, "mm_items"
++        ):
++            self.bind_multimodal_cache_namespace()
+ 
+ 
+ 
+@@ -527,6 +546,8 @@ class Req(N.Req):
+         self,
+         tree_cache: N.Optional[BasePrefixCache] = None,
+         cow_mamba: N.Optional[bool] = None,
++        *,
++        defer_cow_slot: bool = False,
+     ):
+         if self.is_dllm():
+             self._init_fill_ids_for_dllm()
+@@ -583,11 +604,15 @@ class Req(N.Req):
+                 tree_cache,
+                 token_ids_to_match,
+                 cow_mamba=cow_mamba,
++                defer_cow_slot=defer_cow_slot,
+                 max_prefix_len=key_limit,
+             )
+             self.mamba_branching_seqlen = match_result.mamba_branching_seqlen
+             if match_result.cache_protected_len is None:
+-                self.kv.cache_protected_len = self.prefix_len
++                if hasattr(self.kv, "protect_prefix"):
++                    self.kv.protect_prefix(self.prefix_len)
++                else:
++                    self.kv.cache_protected_len = self.prefix_len
+ 
+             if self.is_dllm():
+                 self._update_block_offset_for_dllm()
+@@ -641,8 +666,16 @@ class Req(N.Req):
+ 
+     def needs_host_load_back(self) -> bool:
+         """Whether any cache layer has a host hit that needs L2 H2D load_back."""
++        plan = self.staged_prefetch_plan
++        if hasattr(plan, "window_host_hit_lengths"):
++            return (
++                self.host_hit_length > 0
++                or self.mamba_host_hit_length > 0
++                or any(plan.window_host_hit_lengths().values())
++            )
+         return (
+             self.host_hit_length > 0
++            or (plan is None and any(self.matched_window_host_hit_lengths.values()))
+             or self.swa_host_hit_length > 0
+             or self.mamba_host_hit_length > 0
+             or self.auxiliary_swa_host_hit_length > 0
+diff --git a/tests/runtime/test_forward_batch_ids.py b/tests/runtime/test_forward_batch_ids.py
+new file mode 100644
+index 0000000..71dcb21
+--- /dev/null
++++ b/tests/runtime/test_forward_batch_ids.py
+@@ -0,0 +1,47 @@
++from inspect import signature
++from types import SimpleNamespace
++from unittest import TestCase
++from unittest.mock import Mock
++
++from hcu_sglang.compat.aiter import bootstrap_aiter_compat
++
++bootstrap_aiter_compat()
++
++from hcu_sglang import forward_batch
++
++
++class ForwardBatchIdsTest(TestCase):
++    def test_public_forward_accepts_srt_iteration_keywords(self):
++        plan = object()
++        args = signature(forward_batch.ForwardBatchMethods.init_new).bind(
++            object(),
++            object(),
++            return_hidden_states_before_norm=False,
++            iteration_ids=plan,
++            write_cols=slice(1, 3),
++        )
++        self.assertIs(args.arguments["iteration_ids"], plan)
++
++    def test_standalone_forward_builds_its_own_plan(self):
++        for field in ("runner_ids", "kv_index_translator"):
++            with self.subTest(field=field):
++                ids, batch = Mock(), object()
++                runner = SimpleNamespace(**{field: ids})
++                forward_batch.bind_iteration_ids(batch, runner, None, None, None)
++                ids.own_plan.assert_called_once_with(batch)
++                ids.own_plan.return_value.bind.assert_called_once_with(batch, ids, cols=None)
++
++    def test_shared_forward_binds_the_provided_plan_and_columns(self):
++        for field, legacy in (("runner_ids", False), ("kv_index_translator", True)):
++            with self.subTest(field=field):
++                ids, plan, batch, cols = Mock(), Mock(), object(), slice(1, 3)
++                runner = SimpleNamespace(**{field: ids})
++                forward_batch.bind_iteration_ids(
++                    batch, runner, None if legacy else plan, plan if legacy else None, cols
++                )
++                ids.own_plan.assert_not_called()
++                plan.bind.assert_called_once_with(batch, ids, cols=cols)
++
++    def test_conflicting_plans_fail_before_binding(self):
++        with self.assertRaisesRegex(ValueError, "iteration_ids"):
++            forward_batch.bind_iteration_ids(object(), object(), object(), object(), None)
+diff --git a/tests/runtime/test_srt1_budget.py b/tests/runtime/test_srt1_budget.py
+new file mode 100644
+index 0000000..b06d816
+--- /dev/null
++++ b/tests/runtime/test_srt1_budget.py
+@@ -0,0 +1,102 @@
++from types import SimpleNamespace
++from unittest import TestCase
++from unittest.mock import Mock, patch
++
++from hcu_sglang.compat.aiter import bootstrap_aiter_compat
++
++bootstrap_aiter_compat()
++
++from hcu_sglang import prefill_admission as admission, prefill_memory_budget as budget
++
++
++class AdmissionTest(TestCase):
++    @patch.object(budget, "is_hcu", return_value=True)
++    def test_adder_propagates_request_rows_and_prices_new_slots(self, _):
++        obj = object.__new__(admission.PrefillAdder)
++        original = Mock(side_effect=AssertionError("unexpected fallback"))
++        pool = SimpleNamespace(
++            state_slot_cost=4,
++            remaining_total=100,
++            has_state_slots=True,
++            request_held_state_slots=lambda req: 1,
++        )
++        pool.check_prefill = Mock(
++            side_effect=lambda **kw: budget.around_PrefillBudget(original, pool, **kw)
++        )
++        obj.memory_budget = pool
++        obj._request_rows_for_req = lambda req: 1
++        obj._swa_new_tokens = lambda req: 8
++        req = SimpleNamespace(full_untruncated_fill_ids=[1, 2, 3])
++        for tokens, slots, expected in (
++            (91, 2, (True, 16)),
++            (92, 2, (False, None)),
++            (92, 0, (True, 16)),
++        ):
++            with self.subTest(tokens=tokens, slots=slots):
++                result = obj._check_prefill_budget(
++                    req,
++                    extend_input_len=2,
++                    total_tokens=tokens,
++                    state_slots=slots,
++                    window_host_hit_lengths={"w": 1},
++                    chunk_limit=16,
++                    chunk_align=8,
++                    host_hit_tokens=1,
++                )
++                self.assertEqual(result, expected)
++                kw = pool.check_prefill.call_args.kwargs
++                self.assertEqual(kw["request_rows"], 1)
++                self.assertEqual(kw["held_state_slots"], 1)
++                self.assertEqual(kw["window_host_hit_lengths"], {"w": 1})
++        original.assert_not_called()
++
++    def test_replay_uses_hcu_window_reset(self):
++        adder = object.__new__(admission.PrefillAdder)
++        req = SimpleNamespace(kv=SimpleNamespace(req_pool_idx=None), is_retracted=False)
++        ctx = SimpleNamespace(features=SimpleNamespace(enable_encoder_swa_bounded_replay=True))
++        with patch.object(admission.N, "get_exec", return_value=ctx):
++            self.assertEqual(adder._replay_len(req, 256), 128)
++            req.kv.req_pool_idx = 7
++            self.assertEqual(adder._replay_len(req, 256), 0)
++
++    def test_legacy_swa_keyword_without_state_slots(self):
++        result = budget.PrefillBudget_check_prefill(
++            SimpleNamespace(remaining_total=10),
++            extend_input_len=1,
++            total_tokens=9,
++            max_new_tokens=4,
++            input_tokens=2,
++            chunk_limit=None,
++            swa_host_hit_length=0,
++        )
++        self.assertEqual(result, (True, None))
++
++    @patch.object(budget.N, "is_cp_sharded_padded", return_value=False)
++    @patch.object(budget, "is_hcu", return_value=True)
++    def test_window_budget_prices_state_before_chunk_alignment(self, *_):
++        class Window:
++            remaining_window_tokens = 8
++            remaining_total = 100
++            state_slot_cost = 4
++            page_size = 4
++            req_ring = False
++
++        pool = Window()
++        pool.ceil_paged_tokens = lambda n: n
++        pool.swa_tokens = Mock(return_value=12)
++        pool.swa_never_fits = Mock(return_value=True)
++        pool._chunk_cap = Mock(return_value=11)
++        args = dict(
++            extend_input_len=16,
++            total_tokens=92,
++            max_new_tokens=2,
++            input_tokens=20,
++            window_host_hit_lengths={"w": 3},
++            chunk_limit=16,
++            chunk_align=8,
++        )
++        check = budget.around_SWAPrefillBudget
++        self.assertEqual(check(None, pool, state_slots=2, **args), (False, None))
++        pool.swa_tokens.assert_not_called()
++        self.assertEqual(check(None, pool, state_slots=1, **args), (True, 8))
++        pool._chunk_cap.assert_called_once_with(2, {"w": 3}, prefix_tokens=4)
+diff --git a/tests/runtime/test_srt1_request.py b/tests/runtime/test_srt1_request.py
+new file mode 100644
+index 0000000..e4fe36f
+--- /dev/null
++++ b/tests/runtime/test_srt1_request.py
+@@ -0,0 +1,59 @@
++from array import array
++from types import SimpleNamespace
++from unittest import TestCase
++from unittest.mock import patch
++
++from hcu_sglang.compat.aiter import bootstrap_aiter_compat
++
++bootstrap_aiter_compat()
++
++from sglang.srt.sampling.sampling_params import SamplingParams
++from hcu_sglang import prefill_request as request
++
++
++class RequestTest(TestCase):
++    def make_request(self):
++        return request.Req(
++            "r", "", array("q", [1, 2, 3]), SamplingParams(), cache_salt="tenant"
++        )
++
++    def test_request_lifecycle_is_per_request(self):
++        req = self.make_request()
++        self.assertEqual(req.inflight_steps, 0)
++        self.assertFalse(req.defer_output)
++        self.assertTrue(req.take_detokenize_header_due())
++        self.assertFalse(req.take_detokenize_header_due())
++        self.assertTrue(self.make_request().take_detokenize_header_due())
++
++    def test_defer_cow_is_forwarded_and_prefix_is_protected(self):
++        cache = SimpleNamespace(supports_mamba=lambda: True)
++        result = SimpleNamespace(mamba_branching_seqlen=None, cache_protected_len=None)
++        for defer in (True, False):
++            with self.subTest(defer=defer):
++                req = self.make_request()
++                req.prefix_len = 1
++                with patch.object(request.N, "match_kv_cache", return_value=result) as match:
++                    req.init_next_round_input(cache, defer_cow_slot=defer)
++                self.assertIs(match.call_args.kwargs["defer_cow_slot"], defer)
++                self.assertIs(match.call_args.kwargs["cow_mamba"], True)
++                self.assertEqual(req.kv.cache_protected_len, 1)
++
++    def test_window_hits_follow_the_active_plan(self):
++        req = self.make_request()
++        self.assertFalse(req.needs_host_load_back())
++        req.matched_window_host_hit_lengths["w"] = 4
++        self.assertTrue(req.needs_host_load_back())
++        req.staged_prefetch_plan = SimpleNamespace(window_host_hit_lengths=lambda: {"w": 0})
++        self.assertFalse(req.needs_host_load_back())
++        req.staged_prefetch_plan = SimpleNamespace(window_host_hit_lengths=lambda: {"w": 1})
++        self.assertTrue(req.needs_host_load_back())
++
++    def test_media_identity_participates_in_the_cache_namespace(self):
++        salts = []
++        for key in ("audio-a", "audio-b"):
++            req = self.make_request()
++            media = SimpleNamespace(mm_items=[SimpleNamespace(cache_key=key)])
++            req.extend_image_inputs(media)
++            self.assertEqual(req._user_cache_salt, "tenant")
++            salts.append(req.cache_salt)
++        self.assertNotEqual(*salts)

@@ -1,0 +1,61 @@
+diff --git a/sglang_omni/scheduling/sglang_backend/server_args_builder.py b/sglang_omni/scheduling/sglang_backend/server_args_builder.py
+index a2eeecb..d6e0938 100644
+--- a/sglang_omni/scheduling/sglang_backend/server_args_builder.py
++++ b/sglang_omni/scheduling/sglang_backend/server_args_builder.py
+@@ -4,6 +4,7 @@ from __future__ import annotations
+ 
+ import os
+ 
++from sglang.srt import plugins
+ from sglang.srt.arg_groups.model_override_base import resolved_view
+ from sglang.srt.server_args import ServerArgs, reject_removed_kwargs
+ 
+@@ -88,6 +89,7 @@ def build_sglang_server_args(
+     **overrides: object,
+ ) -> ServerArgs:
+     """Build ServerArgs with shared defaults for all SGLang AR engines."""
++    plugins.load_plugins()
+     kwargs: dict[str, object] = {
+         "model_path": model_path,
+         "trust_remote_code": True,
+diff --git a/tests/unit_test/scheduling/test_server_args_builder_resolution.py b/tests/unit_test/scheduling/test_server_args_builder_resolution.py
+index 5f342aa..309e4b8 100644
+--- a/tests/unit_test/scheduling/test_server_args_builder_resolution.py
++++ b/tests/unit_test/scheduling/test_server_args_builder_resolution.py
+@@ -13,6 +13,8 @@ import os
+ from pathlib import Path
+ 
+ import pytest
++from sglang.srt import plugins
++from sglang.srt.arg_groups import resolution_hooks
+ from sglang.srt.arg_groups.overrides import resolution_result
+ from sglang.srt.model_executor.cuda_graph_config import Backend
+ from sglang.srt.utils import device as sglang_device
+@@ -45,6 +47,27 @@ def isolate_torch_compile_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+     monkeypatch.delenv("TORCHINDUCTOR_CACHE_DIR", raising=False)
+ 
+ 
++def test_plugin_can_hook_the_first_attention_resolution(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """A worker that skipped the SGLang CLI used to resolve without plugin hooks."""
++    observed_paths = []
++    monkeypatch.setattr(resolution_hooks, "_HOOKS", {})
++
++    def register_plugin() -> None:
++        @resolution_hooks.register_resolution_hook(
++            "handle_attention_backend_compatibility"
++        )
++        def observe_attention(args, previous):
++            observed_paths.append(args.model_path)
++            previous(args)
++
++    monkeypatch.setattr(plugins, "load_plugins", register_plugin)
++    model_path = write_mini_llama_checkpoint(tmp_path)
++    build_sglang_server_args(model_path, context_length=2048, device="cuda")
++    assert observed_paths == [model_path]
++
++
+ def test_builder_record_is_resolved_with_the_cuda_graph_config_declared(
+     tmp_path: Path,
+ ) -> None:
