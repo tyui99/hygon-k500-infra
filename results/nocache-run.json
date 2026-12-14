@@ -1,0 +1,69 @@
+{
+  "date": "2026-12-15",
+  "device": "K500SM_AI",
+  "architecture": "gfx928",
+  "compute_units": 120,
+  "dtk": "26.04",
+  "torch": "2.9.0+das.opt1.dtk2604",
+  "python": "3.11.9",
+  "uv": "0.9.26",
+  "model": "Qwen3-ASR-0.6B",
+  "sample_seconds": 4.62,
+  "language": "en",
+  "system_site_packages": false,
+  "torch_bridge": true,
+  "artifact_source": "locally staged from fresh public downloads",
+  "verified_files": 20,
+  "patches_applied": 8,
+  "package_installs": [
+    "174",
+    "5",
+    "2"
+  ],
+  "smoke": {
+    "sample": "query_to_cars.wav",
+    "http": 200,
+    "expected_text_matched": true,
+    "plugin": "hcu",
+    "applied": [
+      "schedule_batch.Req",
+      "schedule_policy.PrefillAdder",
+      "prefill_budget.PrefillBudget.check_prefill"
+    ],
+    "exit": 0
+  },
+  "server_log_sha256": "ae138a794c9081daf57e8f1a44fd176e60edc9f037bdc29dbc3231724b57ea33",
+  "warning_counts": {
+    "missing_hook_targets": [
+      31
+    ],
+    "pdl_missing": 2,
+    "native_unregistered": 1,
+    "semaphore_warning": 0
+  },
+  "compiler_adjustments": [],
+  "worker_gone": true,
+  "vram_used_mib_after": 2,
+  "files_sha256": {
+    "locks/python.txt": "e7bb4ecbbedf4b4ee024347ddaf495fde24d7337280f44096a930bc2cad864e5",
+    "locks/artifacts.txt": "8368aab01da945fd3e3bdc55cbc4a346c2d98e01c2ec948bf11bef688748f39c",
+    "locks/platform-python.txt": "4ed46173a61ee6fb5bd90b7be3b08a0496aaf16173b1e29915a02e1e93b4dcde",
+    "scripts/prepare.sh": "37998714fa12c6a40c6d5ae00db66cc1a2443fb8a4b128983b55bf1b8f6bc081",
+    "scripts/runtime.sh": "8a835acce3c733f9d7f981fc616060b6bbf087c9f70bd50ea3cba9cb2a40fc0f",
+    "scripts/setup.sh": "467f4bc2a5d84ac59536a1d334bf3ddd89eda2adf8f6c694df0287cd5e60e7ef",
+    "scripts/doctor.py": "5fef647c87d86d81ffa93ffc44def25bd4c4fa6d7854af88ed7fece3297da2fb",
+    "scripts/smoke.sh": "3078280dd1fb7fa858c1ee28d046bf4711132cf67ed1d52b19928bd6502edf6e",
+    "scripts/smoke.py": "632ed590a480b940f39177566da2860c403631b8470ef85f8b640f9e3057c52e",
+    "scripts/torch_bridge.py": "a44dbf5fbd45d542b143aa4a8f036dcfbd89254301bbc54902e9655c0013de14",
+    "scripts/benchmark.py": "938bb2b80134ebc4c19c2c12385ccc8c6959fb1f2962783c13b1bc2fa7091435",
+    "scripts/fetch.py": "07a7ee469d396a114ef8920a0f325b0b8edaca6e472c9574b0a267ad47e42c09",
+    "patches/triton/gcvm17-gep.patch": "d4fd645e88ab54f2d4d830adc5a17e6b5a0e1016fb3106ba3a8ffd92ace5d508",
+    "patches/srt/dual-gemm-hip.patch": "b6cad44cf7591848da27f91e3eb6abfe8d6af1b3ce654eaa9578c27650f86cb3",
+    "patches/srt/small-copy-hip.patch": "7a252737601564e90dc021a985d4acfc7bedad8f953ab8ee4d728023c5bf6aa3",
+    "patches/hcu/lightop.patch": "b92c0fc7b8d5d349867fc910d88999a81d229bffe04b3d611ed72428f85e1f53",
+    "patches/hcu/hcu-qwen3-srt.patch": "e56c72a11bbf58ee0f056405d0720a471008e26b42116a2499e0d7f04a31f0b9",
+    "patches/hcu/srt1.patch": "bcb80b8a5ee619c546223f1112c1817b9a811c6101e88b1dece7e0393efcec74",
+    "patches/omni/load-plugins.patch": "72fd4e68eed8cf3547104e824be3aa1613b40783a1aff048c4a82237f9061e72",
+    "patches/omni/lazy-nemotron.patch": "9303ec2c20c13874babecb7eda78672053df70ce9079890f1b5fcc997671c432"
+  }
+}

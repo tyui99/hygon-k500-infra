@@ -1,0 +1,50 @@
+{
+  "server_log_sha256": "6b8422f72f75bdc52e558fdfb078e5635f8b95a03f9877204b8445c8e51e15f1",
+  "http_200": 11,
+  "prefill": [
+    {
+      "new_tokens": 78,
+      "cached_tokens": 0
+    },
+    {
+      "new_tokens": 1,
+      "cached_tokens": 77
+    },
+    {
+      "new_tokens": 1,
+      "cached_tokens": 77
+    },
+    {
+      "new_tokens": 1,
+      "cached_tokens": 77
+    },
+    {
+      "new_tokens": 1,
+      "cached_tokens": 77
+    },
+    {
+      "new_tokens": 1,
+      "cached_tokens": 77
+    },
+    {
+      "new_tokens": 1,
+      "cached_tokens": 77
+    },
+    {
+      "new_tokens": 1,
+      "cached_tokens": 77
+    },
+    {
+      "new_tokens": 1,
+      "cached_tokens": 77
+    },
+    {
+      "new_tokens": 1,
+      "cached_tokens": 77
+    },
+    {
+      "new_tokens": 1,
+      "cached_tokens": 77
+    }
+  ]
+}

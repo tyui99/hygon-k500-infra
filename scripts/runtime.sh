@@ -25,9 +25,15 @@ export HCU_SILU_MUL_IMPL=triton HCU_RMS_NORM_IMPL=triton HCU_FUSED_ADD_RMS_IMPL=
 so=("$VIRTUAL_ENV"/lib/python3.11/site-packages/flash_attn_2_cuda*.so)
 [[ ${#so[@]} == 1 && -f ${so[0]} ]]
 export FA_SO_PATH="${so[0]}"
+extra=()
+case "${K100_DISABLE_RADIX:-0}" in
+    0) ;;
+    1) extra+=(--asr.engine.disable_radix_cache true) ;;
+    *) echo "K100_DISABLE_RADIX must be 0 or 1" >&2; exit 2 ;;
+esac
 exec "$VIRTUAL_ENV/bin/sgl-omni" serve --model-path "$work/downloads/model" --model-name qwen3-asr \
     --host 127.0.0.1 --port "${K100_PORT:-23695}" \
     --asr.engine.disable_speculative_decoding true --asr.engine.max_running_requests 1 \
     --asr.engine.enable_torch_compile false --asr.engine.disable_cuda_graph true \
     --asr.factory.enable_encoder_cuda_graph false --asr.factory.enable_async_decode false \
-    --asr.engine.mem_fraction_static 0.25
+    --asr.engine.mem_fraction_static 0.25 "${extra[@]}"

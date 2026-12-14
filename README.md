@@ -59,11 +59,14 @@ HTTP 200 | How many cars are there in the picture?
 
 ## 复跑单卡基准
 
+4.62 秒英语样例，默认缓存与关闭前缀缓存各 10 次文本完全匹配，中位请求耗时分别为 559.527 ms 和 551.195 ms。仅限重复样例。用 [prefill.py](tools/prefill.py) 从私有日志提取每次请求新增和命中的 token 数。
+
 ```bash
-bash scripts/smoke.sh --benchmark
+K100_DISABLE_RADIX=0 bash scripts/smoke.sh --benchmark
+K100_DISABLE_RADIX=1 bash scripts/smoke.sh --benchmark
 ```
 
-启动本地服务，通过一次预热转录后，按并发 1 连续请求十次。每条都核对文本，结果放入私有运行目录的 benchmark.json。单条失败计入分母，整轮返回非零。重复音频可能受缓存影响，不能代表不同输入的生产吞吐。详见[数据与复算方法](results/README.md)。
+两条命令分别启动服务，第一组保留默认前缀缓存，第二组向 ASR 引擎传入 `disable_radix_cache=true`。每组通过一次预热转录后，按并发 1 连续请求十次。每条都核对文本，结果放入私有运行目录的 benchmark.json。单条失败计入分母，整轮返回非零。重复音频可能受缓存影响，不能代表不同输入的生产吞吐。详见[数据与复算方法](results/README.md)。
 
 ## 为什么需要这个项目
 
@@ -72,9 +75,9 @@ Omni 已有 ASR 接口和音频编码器，海光已有 SRT 插件与平台适�
 | 位置 | 作用 |
 |---|---|
 | [locks/](locks/) | 20 个带哈希的代码、wheel 和模型制品。普通 Python 依赖按版本锁定，未锁定所有构建工具或 PyPI 文件哈希 |
-| [scripts/](scripts/) | 设备检查、下载、安装、启动和单样本验证 |
+| [scripts/](scripts/) | 设备检查、下载、安装、启动、单样本验证和基准 |
 | [patches/](patches/) | Omni、HCU、SRT、Triton 四层差异 |
 | [results/](results/) | 脱敏真机证据和未验证项 |
 | [docs/](docs/) | 上游职责、排错方法和后续迭代 |
 
-这是开发兼容配置。原生 sgl_kernel、Triton PDL、跨节点传输、图模式、投机解码、并发和性能基准均不在通过范围。服务只用于本地验证，不要直接对公网开放。
+这是开发兼容配置。原生 sgl_kernel、Triton PDL、跨节点传输、图模式、投机解码、多请求并发和多样本性能均不在通过范围。服务只用于本地验证，不要直接对公网开放。
