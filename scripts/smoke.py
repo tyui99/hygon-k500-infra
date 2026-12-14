@@ -1,4 +1,5 @@
 """One local service, one public audio fixture. Keep raw logs private."""
+import argparse
 import hashlib
 import http.client
 import json
@@ -63,6 +64,9 @@ def validate(log):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--benchmark", action="store_true")
+    args = parser.parse_args()
     if not (WORK / ".ready").is_file():
         raise SystemExit("Run setup first")
     with socket.socket() as sock:
@@ -84,6 +88,9 @@ def main():
                 text = log.read_text(errors="replace")
                 if "Application startup complete" in text and "Uvicorn running on" in text:
                     validate(text)
+                    if args.benchmark:
+                        from benchmark import measure
+                        measure(run, SAMPLE, transcribe, EXPECTED)
                     break
                 time.sleep(2)
             else:

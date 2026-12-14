@@ -1,0 +1,63 @@
+{
+  "sample": "query_to_cars.wav",
+  "sample_sha256": "b81f2f54222ff93c6a12000b2a98056543478af77b4d0772d78419f3095f7f7b",
+  "audio_seconds": 4.62,
+  "warmup_requests": 1,
+  "concurrency": 1,
+  "planned": 10,
+  "requests": [
+    {
+      "request": 1,
+      "elapsed_ms": 743.428,
+      "status": "match"
+    },
+    {
+      "request": 2,
+      "elapsed_ms": 549.85,
+      "status": "match"
+    },
+    {
+      "request": 3,
+      "elapsed_ms": 556.795,
+      "status": "match"
+    },
+    {
+      "request": 4,
+      "elapsed_ms": 559.743,
+      "status": "match"
+    },
+    {
+      "request": 5,
+      "elapsed_ms": 555.234,
+      "status": "match"
+    },
+    {
+      "request": 6,
+      "elapsed_ms": 570.774,
+      "status": "match"
+    },
+    {
+      "request": 7,
+      "elapsed_ms": 559.311,
+      "status": "match"
+    },
+    {
+      "request": 8,
+      "elapsed_ms": 554.291,
+      "status": "match"
+    },
+    {
+      "request": 9,
+      "elapsed_ms": 568.112,
+      "status": "match"
+    },
+    {
+      "request": 10,
+      "elapsed_ms": 566.984,
+      "status": "match"
+    }
+  ],
+  "failed": 0,
+  "median_ms": 559.527,
+  "median_rtf": 0.12111
+}

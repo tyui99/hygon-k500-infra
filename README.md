@@ -24,8 +24,10 @@
 
 ```bash
 TOOLS=$(mktemp -d)
-python3.11 -m venv "$TOOLS"
-"$TOOLS/bin/python" -m pip install uv==0.9.26
+python3.11 -m venv "$TOOLS/bootstrap"
+"$TOOLS/bootstrap/bin/python" -m pip install uv==0.9.26
+mkdir "$TOOLS/bin"
+ln -s "$TOOLS/bootstrap/bin/uv" "$TOOLS/bin/uv"
 export PATH="$TOOLS/bin:$PATH"
 ```
 
@@ -54,6 +56,14 @@ HTTP 200 | How many cars are there in the picture?
 - **长期调试**　先运行 `python3.11 scripts/doctor.py`，再在前台执行 `bash scripts/runtime.sh`。通过本机 `/v1/audio/transcriptions` 请求，模型名为 `qwen3-asr`。手动模式不自动退出，不要在同卡同时跑 smoke。
 - **重建**　新建工作目录。可将原 downloads 目录中的精确制品预置到新目录，运行 `bash scripts/setup.sh --cache-only-artifacts`。仍需 PyPI 安装 Python 包和构建工具。校验失败会中止。已开始建 venv 的目录不会被覆盖。
 - **其他 K100 标识**　仅对确认是 gfx928 的 K100、K100-AI 或 K100_AI 可显式设置 `K100_ALLOW_UNVERIFIED=1` 试验。不要据此跨卡宣称验证完成。
+
+## 复跑单卡基准
+
+```bash
+bash scripts/smoke.sh --benchmark
+```
+
+启动本地服务，通过一次预热转录后，按并发 1 连续请求十次。每条都核对文本，结果放入私有运行目录的 benchmark.json。单条失败计入分母，整轮返回非零。重复音频可能受缓存影响，不能代表不同输入的生产吞吐。详见[数据与复算方法](results/README.md)。
 
 ## 为什么需要这个项目
 
