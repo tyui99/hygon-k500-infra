@@ -1,0 +1,41 @@
+--- a/sglang_omni/utils/audio.py
++++ b/sglang_omni/utils/audio.py
+@@ -264,6 +264,19 @@
+     )
+ 
+ 
++def _mono_48k_to_16k(waveform, kernel, width):
++    """Reuse torchaudio's sinc taps, padding and output length without im2col."""
++    x = waveform.detach().numpy()
++    padded = np.pad(x, (width, width + 3))
++    out = np.zeros((len(x) + 2) // 3, dtype=np.float32)
++    tmp = np.empty_like(out)
++    # Preserve tap order. BLAS / einsum may reorder reductions.
++    for j, tap in enumerate(kernel.detach().numpy().reshape(-1)):
++        np.multiply(padded[j:j + 3 * len(out):3], tap, out=tmp)
++        np.add(out, tmp, out=out)
++    return torch.from_numpy(out)
++
++
+ def cached_resample(
+     waveform: torch.Tensor,
+     orig_freq: int,
+@@ -282,6 +295,18 @@
+             waveform.device,
+             waveform.dtype,
+         )
++        if (
++            os.getenv("K100_FAST_RESAMPLE") == "1"
++            and (orig_freq, new_freq) == (48000, 16000)
++            and waveform.device.type == "cpu"
++            and waveform.dtype == torch.float32
++            and waveform.ndim == 1
++            and waveform.numel() > 0
++            and not waveform.requires_grad
++            and not kwargs
++            and kernel.shape == (1, 1, 2 * width + 3)
++        ):
++            return _mono_48k_to_16k(waveform, kernel, width)
+         return torchaudio.functional.functional._apply_sinc_resample_kernel(  # noqa: leading-underscore  # upstream spelling, or the public name is already taken
+             waveform, orig_freq, new_freq, gcd, kernel, width
+         )
