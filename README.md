@@ -4,9 +4,11 @@
 
 这里用 SGLang-Omni 在海光单卡上跑通了 Qwen3-ASR-0.6B。你可以先对照设备和依赖版本，再按报错找到对应的补丁，最后用同一段公开音频核对转录结果。换环境时，也能从第一个出现差异的地方查起。
 
-**实测范围**　海光 K500SM_AI · gfx928 · 120 CU · 64 GiB 级 · 单卡单请求。按 [CNGPU K100 方向](https://github.com/cngpu/cngpu-data/issues/3) 组织，社区归类待确认。128 CU 的 K100-AI、BW1000 和其他 DTK 组合未验证。
+**实测范围**　海光 K500SM_AI · gfx928 · 120 CU · 64 GiB 级 · 单卡单请求。社区已[单独收录 K500SM_AI](https://cngpu.org/cards/dcu-k500sm-ai/)。128 CU 的 K100-AI、BW1000 和其他 DTK 组合未验证。
 
 [真机记录](results/README.md) · [安装细节](docs/reproduction.md) · [架构走读](docs/architecture.md) · [故障与补丁清单](docs/patches.md) · [参考与许可](docs/sources.md)
+
+[独立实验：BF16 QKV 最小复现](experiments/qkv/README.md) · 无需模型或音频。
 
 ## 先确认你有合适的基础镜像
 
