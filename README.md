@@ -4,8 +4,6 @@
 
 这里用 SGLang-Omni 在海光单卡上跑通了 Qwen3-ASR-0.6B。你可以先对照设备和依赖版本，再按报错找到对应的补丁，最后用同一段公开音频核对转录结果。换环境时，也能从第一个出现差异的地方查起。
 
-[可选实验：音频图与混合长度并发](results/encoder/README.md) · 首次运行继续使用本页的单请求默认值。
-
 **实测范围**　海光 K500SM_AI · gfx928 · 120 CU · 64 GiB 级 · 单卡单请求。按 [CNGPU K100 方向](https://github.com/cngpu/cngpu-data/issues/3) 组织，社区归类待确认。128 CU 的 K100-AI、BW1000 和其他 DTK 组合未验证。
 
 [真机记录](results/README.md) · [安装细节](docs/reproduction.md) · [架构走读](docs/architecture.md) · [故障与补丁清单](docs/patches.md) · [参考与许可](docs/sources.md)
@@ -88,6 +86,7 @@ Omni 已有 ASR 接口和音频编码器，海光已有 SRT 插件与平台适�
 | [locks/](locks/) | 20 个带哈希的代码、wheel 和模型制品。普通 Python 依赖按版本锁定，未锁定所有构建工具或 PyPI 文件哈希 |
 | [scripts/](scripts/) | 设备检查、下载、安装、启动、单样本验证和基准 |
 | [patches/](patches/) | Omni、HCU、SRT、Triton 四层差异 |
+| [并发对照](results/encoder/README.md) | 可选的音频图实验，首次运行保留单请求默认值 |
 | [results/](results/) | 脱敏真机证据和未验证项 |
 | [docs/](docs/) | 上游职责、排错方法和后续迭代 |
 
