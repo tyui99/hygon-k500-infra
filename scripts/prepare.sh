@@ -29,6 +29,10 @@ apply_patch src/omni omni/lazy-nemotron
 apply_patch src/hcu hcu/lightop
 apply_patch src/hcu hcu/hcu-qwen3-srt
 apply_patch src/hcu hcu/srt1
+if [[ ${K100_GRAPH_BENCH-0} == 1 ]]; then
+    apply_patch src/omni omni/mono-resample
+    apply_patch src/hcu hcu/prefill-replay
+fi
 apply_patch "$site" srt/dual-gemm-hip 2
 apply_patch "$site" srt/small-copy-hip 2
 apply_patch "$site" triton/gcvm17-gep

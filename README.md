@@ -88,6 +88,7 @@ Omni 已有 ASR 接口和音频编码器，海光已有 SRT 插件与平台适�
 | [locks/](locks/) | 20 个带哈希的代码、wheel 和模型制品。普通 Python 依赖按版本锁定，未锁定所有构建工具或 PyPI 文件哈希 |
 | [scripts/](scripts/) | 设备检查、下载、安装、启动、单样本验证和基准 |
 | [patches/](patches/) | Omni、HCU、SRT、Triton 四层差异 |
+| [并发对照](results/encoder/README.md) | 可选的音频图实验，首次运行保留单请求默认值 |
 | [results/](results/) | 脱敏真机证据和未验证项 |
 | [docs/](docs/) | 上游职责、排错方法和后续迭代 |
 

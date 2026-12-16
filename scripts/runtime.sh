@@ -2,6 +2,7 @@
 set -euo pipefail
 umask 077
 ulimit -c 0
+repo=$(cd "$(dirname "$0")/.." && pwd)
 work=${K100_WORK:?set K100_WORK}
 card=${K100_CARD:?select an authorized idle card index}
 [[ "$card" =~ ^[0-9]+$ && "$work" = /* && -f "$work/.ready" ]]
@@ -26,6 +27,37 @@ so=("$VIRTUAL_ENV"/lib/python3.11/site-packages/flash_attn_2_cuda*.so)
 [[ ${#so[@]} == 1 && -f ${so[0]} ]]
 export FA_SO_PATH="${so[0]}"
 extra=()
+capacity=1
+disable_graph=true
+encoder_graph=false
+case "${K100_GRAPH_BENCH-0}" in
+    0) ;;
+    1)
+        capacity=4
+        disable_graph=false
+        encoder_graph=true
+        export PYTHONPATH="$work/src/omni:$work/src/hcu:$PYTHONPATH"
+        export K100_DISABLE_RADIX=1 K100_FAST_RESAMPLE=1
+        git -C "$work/src/omni" apply -R --check "$repo/patches/omni/mono-resample.patch"
+        git -C "$work/src/hcu" apply -R --check "$repo/patches/hcu/prefill-replay.patch"
+        extra+=(--asr.engine.cuda_graph_backend_decode full
+                --asr.engine.cuda_graph_max_bs_decode 4
+                --asr.engine.cuda_graph_backend_prefill breakable
+                --asr.engine.cuda_graph_max_bs_prefill 256
+                --asr.factory.pre_lm_cache_size_bytes 1)
+        ;;
+    *) echo "K100_GRAPH_BENCH must be 0 or 1" >&2; exit 2 ;;
+esac
+case "${K100_SINGLE_PREFILL-0}" in
+    0) ;;
+    1) extra+=(--asr.engine.prefill_max_requests 1) ;;
+    *) echo "K100_SINGLE_PREFILL must be 0 or 1" >&2; exit 2 ;;
+esac
+case "${K100_INLINE_AUDIO-0}" in
+    0) ;;
+    1) extra+=(--asr.factory.enable_pre_lm_encoder false) ;;
+    *) echo "K100_INLINE_AUDIO must be 0 or 1" >&2; exit 2 ;;
+esac
 case "${K100_DISABLE_RADIX:-0}" in
     0) ;;
     1) extra+=(--asr.engine.disable_radix_cache true) ;;
@@ -33,7 +65,7 @@ case "${K100_DISABLE_RADIX:-0}" in
 esac
 exec "$VIRTUAL_ENV/bin/sgl-omni" serve --model-path "$work/downloads/model" --model-name qwen3-asr \
     --host 127.0.0.1 --port "${K100_PORT:-23695}" \
-    --asr.engine.disable_speculative_decoding true --asr.engine.max_running_requests 1 \
-    --asr.engine.enable_torch_compile false --asr.engine.disable_cuda_graph true \
-    --asr.factory.enable_encoder_cuda_graph false --asr.factory.enable_async_decode false \
-    --asr.engine.mem_fraction_static 0.25 "${extra[@]}"
+    --asr.engine.disable_speculative_decoding true --asr.engine.max_running_requests "$capacity" \
+    --asr.engine.enable_torch_compile false --asr.engine.disable_cuda_graph "$disable_graph" \
+    --asr.factory.enable_encoder_cuda_graph "$encoder_graph" --asr.factory.enable_async_decode false \
+    --asr.engine.mem_fraction_static 0.25 ${extra[@]+"${extra[@]}"}
