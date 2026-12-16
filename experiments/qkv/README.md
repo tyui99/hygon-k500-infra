@@ -65,3 +65,19 @@ MiniCPM-o 4.5 使用相同的两个选项，前缀改为 `--thinker.engine`。�
 |部分注册延迟|1.460|2/96|108/1452|55/1212|
 
 延迟组两处变化都出现在第二轮延迟实验，位置为请求 10 和 24。比较的是归一化词序列，不等同于模型 token。稳定性改善未带来英文 WER 改善。服务退出有 semaphore 清理告警。以上为开发环境诊断，未发布完整服务探针，不作为默认部署配置。
+
+### BMM 共享内存复现
+
+同一环境独立进程，禁用 DeepGEMM。下面的 FP32 合成样本复现相同的 66048 / 65536 字节报错。服务未记录失败输入的 dtype 和步长，尚无法确认是同一特化。
+
+```python
+import torch
+from sglang.srt.batch_invariant_ops.batch_invariant_ops import bmm_batch_invariant
+
+a = torch.randn(8, 127, 64, device="cuda", dtype=torch.float32)
+b = torch.randn_like(a).transpose(1, 2)
+bmm_batch_invariant(a, b)               # 转置视图通过
+bmm_batch_invariant(a, b.contiguous())  # 超限
+```
+
+在同一内核的 FP32 配置中维持 K 分块 32，将 num_stages 从 3 改成 1 后，两种布局均通过，批量 1 与 8 的首项相同，相对原生 BMM 的最大绝对差为 0。BF16 默认两种布局都通过。FP16 默认转置视图也超限，改为 K 分块 32、单阶段后通过。这里只验证了合成输入，未测该配置的服务性能。
