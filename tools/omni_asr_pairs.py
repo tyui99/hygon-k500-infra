@@ -1,7 +1,10 @@
 """Compare two single-language Omni ASR runs without printing sample contents."""
 
+import argparse
+import json
 from collections import Counter
 from math import isfinite
+from pathlib import Path
 
 
 def index(records):
@@ -42,3 +45,43 @@ def compare(before, after, before_sha256, after_sha256):
         else:
             counts["changed_equal_error"] += 1
     return dict(counts)
+
+
+def read_run(directory, concurrency):
+    """Load one concurrency from Omni's schema-3 ASR artifacts."""
+    summary = json.loads((directory / "results.json").read_text(encoding="utf-8"))
+    if summary["schema_version"] != 3 or summary["partial"]:
+        raise ValueError("requires a complete schema-3 result")
+    loads = [item for item in summary["loads"] if item["concurrency"] == concurrency]
+    if len(loads) != 1:
+        raise ValueError("expected exactly one matching load")
+    options = summary["options"]
+    expected = loads[0]["repeats"]
+    sizes = {item["repeat"]: item["requests"] for item in expected}
+    if len(sizes) != len(expected) or len(sizes) != options["repeats"]:
+        raise ValueError("incomplete or duplicated repeats")
+    with (directory / "requests.jsonl").open(encoding="utf-8") as stream:
+        rows = [row for row in map(json.loads, stream) if row["concurrency"] == concurrency]
+    if Counter(row["repeat"] for row in rows) != sizes:
+        raise ValueError("request counts disagree with results.json")
+    fingerprint = summary["provenance"]["artifacts"]["evaluation_input_sha256"]
+    settings = (summary["benchmark"], options["language"], options["temperature"],
+                options["max_tokens"])
+    return rows, fingerprint, settings
+
+
+def compare_runs(before, after, concurrency):
+    a, a_sha, settings_a = read_run(before, concurrency)
+    b, b_sha, settings_b = read_run(after, concurrency)
+    if settings_a != settings_b:
+        raise ValueError("benchmark, language or decoding options differ")
+    return compare(a, b, a_sha, b_sha)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("before", type=Path)
+    parser.add_argument("after", type=Path)
+    parser.add_argument("--concurrency", type=int, required=True)
+    args = parser.parse_args()
+    print(json.dumps(compare_runs(args.before, args.after, args.concurrency), sort_keys=True))

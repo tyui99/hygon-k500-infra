@@ -53,3 +53,13 @@ counts = compare(baseline_records, candidate_records, baseline_sha256, candidate
 |en2|4、7、11、14、17、20、21、26、27、32|10/36|
 
 两例累计换入前 3 层均翻转，换入前 5 层均未翻转。多个位置的扰动足以改变原生并列决策，不能把第一个触发层解释为唯一缺陷层。人工混合缓存不是自然执行轨迹，结果不衡量线上发生率。
+
+## 直接读取 Omni benchmark 目录
+
+对同一语言、同一并发的两个完整结果目录运行以下命令。每个目录需含 schema 3 的 `results.json` 和 `requests.jsonl`。工具只读取两个文件，不发起请求，也不需要访问模型和音频。
+
+```sh
+python3 tools/omni_asr_pairs.py "$BASE" "$CANDIDATE" --concurrency 8
+```
+
+检查任务名、语言、温度、最大生成长度、输入指纹、轮次和每轮请求数，再按 repeat 与 id 配对。不接受部分运行或多组同并发负载。缺省计数为零，未评分配对单列。输入摘要不覆盖所有服务端选项，仍需人工核对模型、评分器、硬件与服务配置。不要将原始结果目录上传。
