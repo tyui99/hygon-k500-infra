@@ -86,3 +86,29 @@ python3 tools/omni_asr_pairs.py "$BASE" "$CANDIDATE" --concurrency 8
 |MiniCPM-o A1 B1 B2 A2|178.8 / 178.8 / 208.9 / 259.1|33989 / 33699 / 33689 / 33989|2.9228 / 2.8723 / 2.8419 / 2.9155|87 / 120 / 120 / 87|
 
 就绪由原脚本轮询判定，显存约每 3 秒采样整张卡，未隔离其他进程占用或瞬时尖峰。启动耗时波动较大，退出有 semaphore 清理告警。仅一组 ABBA，不能外推到完整数据集。
+
+## 官方 ASR CLI 结果复验 · Qwen3-ASR-1.7B
+
+本节直接读取 SGLang-Omni benchmark 输出。与上面的 0.6B 诊断分开。K500SM_AI 单卡、DTK 26.04、SGLang 1.0.0、Omni 35c366d 海光适配服务，容量和图桶上限 32，异步 Decode，关闭 radix 复用。模型 revision 为 `7278e1e70fe206f11671096ffdd38061171dd6e5`。按[官方 ASR 指南](https://github.com/sgl-project/sglang-omni/blob/d6ecf3928d38c7b2ba9f9d34501fc6ed71e48d45/docs/developer_reference/asr_bench.md)使用 warm 和 C32。在同一服务上按 EN、ZH、EN 顺序运行。
+
+数据为 zhaochenyang20/seed-tts-eval-arrow 固定 revision `27f4c1adee83b5b29b7c4b375f6b976324bda308`。本次离线客户端经 --dataset-source 加载本地 meta.lst，按原始顺序保留 sample_id、ref_text、ref_audio、target_text，音频字节不转码。联网环境可直接使用官方源。服务启动参数因硬件适配与上游默认有差异。
+
+```sh
+run_asr() {
+    python -m benchmarks run "asr/seedtts-$1" --base-url "$BASE_URL" \
+        --model Qwen/Qwen3-ASR-1.7B --concurrency 32 --repeats 1 --cache warm \
+        --revision 27f4c1adee83b5b29b7c4b375f6b976324bda308 --output-dir "$2"
+}
+run_asr en en-first
+run_asr zh zh
+run_asr en en-second
+python3 tools/omni_asr_pairs.py en-first en-second --concurrency 32
+```
+
+|运行|评分 / 请求|不同音频|语料错误率|请求/s|P95 秒|
+|---|---:|---:|---:|---:|---:|
+|EN 1|1088/1088|666|WER 1.2107%|34.13|1.184|
+|ZH|2020/2020|1010|CER 0.6173%|37.02|1.127|
+|EN 2|1088/1088|666|WER 1.2031%|33.85|1.190|
+
+三次均无失败或漏评。两次英文输入指纹一致，1086 对归一化转写相同，1 对错误率下降，1 对转写变化但错误率相同。相同配置也会变化，本对照用于估计复测差异，不代表优化收益。运行退出有 semaphore 清理告警。仅公开聚合结果；原始请求文件含参考文本及转写。
