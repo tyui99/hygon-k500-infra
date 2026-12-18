@@ -1,0 +1,82 @@
+--- a/sglang_omni/models/minicpm_o/session_adapters.py
++++ b/sglang_omni/models/minicpm_o/session_adapters.py
+@@ -156,14 +156,5 @@
+             ),
+             speech_detector=StatelessVAD(),
+-            noise_seed=(
+-                int.from_bytes(
+-                    sha256(
+-                        f"{self.random_seed}:{session_identity.open_index}:{session_identity.id}".encode()
+-                    ).digest()[:NOISE_SEED_BYTES],
+-                    "big",
+-                )
+-                if self.is_draft_enabled
+-                else None
+-            ),
++            noise_seed=1729,
+         )
+ 
+--- a/sglang_omni/models/minicpm_o/native_thinker_model_runner.py
++++ b/sglang_omni/models/minicpm_o/native_thinker_model_runner.py
+@@ -5,4 +5,6 @@
+ 
+ import logging
++
++import hashlib
+ 
+ import torch
+@@ -51,4 +53,6 @@
+         # note (ruinique): duplex_sample_batch owns the native runner's termination tokens.
+         super().__init__(tp_worker, output_processor, eos_token_ids=[])
++        self.replay_controls = []
++        self.replay_index = 0
+         self.special_tokens: MiniCPMOSpecialTokenIds | None = None
+         self.forbidden_token_index: torch.Tensor | None = None
+@@ -77,4 +81,9 @@
+             )
+         ]
++        if len(rows) != 1:
++            raise RuntimeError("Replay requires one session at a time")
++        data = requests[0].data
++        if data.noise_unit_index == 10 and data.generation_steps == 0:
++            self.replay_audio(data, rows[0], forward_batch)
+         attach_omni_prefill_inputs(
+             forward_batch,
+@@ -82,4 +91,37 @@
+         )
+         return None
++
++    def replay_audio(self, data, row, batch):
++        # Six fresh sessions in A, B, A, B, B, A order. Swap only in sessions 3 and 4.
++        index = self.replay_index
++        self.replay_index += 1
++        source = (0, 1, 0, 1, 1, 0)[index]
++        start = int(batch.extend_prefix_lens_cpu[0])
++        spans = [(s.start - start, s.end - start) for s in data.session_embedding_spans
++                 if s.end > start and s.start < start + len(row)]
++        if len(row) != 13 or spans != [(3, 13)]:
++            raise RuntimeError("Unexpected audio span")
++        runner = self.tp_worker.model_runner
++        pool = runner.token_to_kv_pool
++        slots = runner.req_to_token_pool.req_to_token[int(batch.req_pool_indices[0]), :start].long()
++        state = data.thinker_state
++        prefix = (data.req.get_fill_ids()[:start], state.generated_history, state.is_turn_ended,
++                  state.force_listen_counter, state.noise_seed, state.sampling.model_dump())
++        digest = hashlib.sha256(repr(prefix).encode())
++        for layer in range(pool.start_layer, pool.start_layer + pool.layer_num):
++            for buf in pool.get_kv_buffer(layer):
++                values = buf.index_select(0, slots).contiguous()
++                digest.update(values.view(torch.uint8).cpu().numpy().tobytes())
++        if index < 2:
++            self.replay_controls.append((digest.digest(), row.clone()))
++            return
++        expected, control = self.replay_controls[source]
++        if expected != digest.digest() or not torch.equal(row, control):
++            raise RuntimeError("Unmatched prefix, KV or input")
++        if index in (2, 3):
++            donor = self.replay_controls[1 - source][1]
++            row[3:13].copy_(donor[3:13])
++            if not torch.equal(row, donor):
++                raise RuntimeError("Non-audio rows differ")
+ 
+     def sample_before_post_prefill(
