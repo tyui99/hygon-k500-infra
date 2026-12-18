@@ -1,0 +1,132 @@
+--- a/sglang_omni/models/minicpm_o/session_adapters.py
++++ b/sglang_omni/models/minicpm_o/session_adapters.py
+@@ -156,14 +156,5 @@
+             ),
+             speech_detector=StatelessVAD(),
+-            noise_seed=(
+-                int.from_bytes(
+-                    sha256(
+-                        f"{self.random_seed}:{session_identity.open_index}:{session_identity.id}".encode()
+-                    ).digest()[:NOISE_SEED_BYTES],
+-                    "big",
+-                )
+-                if self.is_draft_enabled
+-                else None
+-            ),
++            noise_seed=1729,
+         )
+ 
+--- a/sglang_omni/models/minicpm_o/native_stages.py
++++ b/sglang_omni/models/minicpm_o/native_stages.py
+@@ -209,4 +209,41 @@
+             groups[unit.audio.batch_key()].append(unit)
+         for group in groups.values():
++            for unit in group:
++                if unit.state.audio_chunk_index != 10:
++                    continue
++                if len(group) != 1:
++                    raise RuntimeError("Diagnostic requires isolated sessions")
++                import hashlib
++                from dataclasses import replace
++                chunk = unit.audio
++
++                def digest(tensor):
++                    value = tensor.contiguous().view(torch.uint8).cpu().numpy()
++                    return hashlib.sha256(value.tobytes()).hexdigest()
++
++                if not hasattr(self, "mel_controls"):
++                    self.mel_controls = []
++                    self.mel_index = 0
++                index = self.mel_index
++                self.mel_index += 1
++                source = (0, 1, 0, 1, 0, 1, 1, 0)[index]
++                before = (digest(chunk.audio_features), digest(chunk.state.key_value_states))
++                if index < 2:
++                    state = replace(chunk.state, key_value_states=chunk.state.key_value_states.clone())
++                    self.mel_controls.append((before, chunk.audio_features.clone(), state))
++                else:
++                    control, _, _ = self.mel_controls[source]
++                    if before != control:
++                        raise RuntimeError("Mismatched Mel or audio KV")
++                    _, donor_mel, donor_state = self.mel_controls[1 - source]
++                    if index in (2, 3):
++                        assert chunk.audio_features.shape == donor_mel.shape
++                        chunk.audio_features = donor_mel.clone()
++                    elif index in (4, 5):
++                        assert chunk.state.past_length == donor_state.past_length
++                        chunk.state = replace(donor_state, key_value_states=donor_state.key_value_states.clone())
++                print("MELCROSS", index, tuple(chunk.audio_features.shape),
++                      chunk.state.past_length, *before, digest(chunk.audio_features),
++                      digest(chunk.state.key_value_states), flush=True)
+             encoded = self.audio_encoder.forward_streaming_batch(
+                 [unit.audio for unit in group]
+--- a/sglang_omni/models/minicpm_o/components/streaming_perception.py
++++ b/sglang_omni/models/minicpm_o/components/streaming_perception.py
+@@ -327,4 +327,6 @@
+                 DYNAMIC_RANGE_DB
+             )
++        if self.audio_chunk_index == 10:
++            print("MELNORM", float(threshold), self.core_frame, self.mel_length, flush=True)
+         emit_end = self.core_frame + UNIT_FRAMES + CONTEXT_FRAMES
+         features = (
+--- a/sglang_omni/models/minicpm_o/native_thinker_model_runner.py
++++ b/sglang_omni/models/minicpm_o/native_thinker_model_runner.py
+@@ -77,4 +77,30 @@
+             )
+         ]
++        if len(rows) == 1 and requests[0].data.noise_unit_index == 10 and requests[0].data.generation_steps == 0:
++            import hashlib
++            data = requests[0].data
++            start = int(forward_batch.extend_prefix_lens_cpu[0])
++            runner = self.tp_worker.model_runner
++            pool = runner.token_to_kv_pool
++            slots = runner.req_to_token_pool.req_to_token[int(forward_batch.req_pool_indices[0]), :start].long()
++            state = data.thinker_state
++            prefix = (data.req.get_fill_ids()[:start], state.generated_history, state.is_turn_ended,
++                      state.force_listen_counter, state.noise_seed, state.sampling.model_dump())
++            digest = hashlib.sha256(repr(prefix).encode())
++            for layer in range(pool.start_layer, pool.start_layer + pool.layer_num):
++                for buf in pool.get_kv_buffer(layer):
++                    values = buf.index_select(0, slots).contiguous()
++                    digest.update(values.view(torch.uint8).cpu().numpy().tobytes())
++            if not hasattr(self, "kv_controls"):
++                self.kv_controls = []
++                self.kv_index = 0
++            index = self.kv_index
++            self.kv_index += 1
++            source = (0, 1, 0, 1, 0, 1, 1, 0)[index]
++            if index < 2:
++                self.kv_controls.append(digest.digest())
++            elif self.kv_controls[source] != digest.digest():
++                raise RuntimeError("Thinker prefix or KV changed")
++            print("KV_MATCH", index, start, pool.layer_num, flush=True)
+         attach_omni_prefill_inputs(
+             forward_batch,
+--- a/sglang_omni/models/minicpm_o/duplex_sampler.py
++++ b/sglang_omni/models/minicpm_o/duplex_sampler.py
+@@ -112,4 +112,10 @@
+         else:
+             undecided_rows.append(row)
++    for row, step in enumerate(generation_steps):
++        if step == 0 and unit_indices[row] == 10:
++            values = logits[row].float()
++            print("GATE", unit_indices[row], int(listen_forced_flags[row]),
++                  round(float(values[special_tokens.listen]), 4),
++                  round(float(values[special_tokens.listen] - values.max()), 4), flush=True)
+     if not undecided_rows:
+         return [decided_token_ids[row] for row in range(len(thinker_states))]
+@@ -189,4 +195,14 @@
+         second_stage_logits, second_stage_states, second_stage_noise
+     ).tolist()
++    for position, row in enumerate(second_stage_rows):
++        if generation_steps[row] != 0 or unit_indices[row] != 10:
++            continue
++        values = second_stage_logits[position]
++        noise = [torch.empty_like(values).exponential_(generator=torch.Generator(device=device).manual_seed(20000 + trial))
++                 for trial in range(16)]
++        draws = sample_candidates(values.repeat(16, 1), [thinker_states[row]] * 16, torch.stack(noise))
++        print("DRAW", unit_indices[row], round(float(values[special_tokens.listen]), 4),
++              int(candidate_token_ids[position] == special_tokens.listen),
++              int((draws == special_tokens.listen).sum()), flush=True)
+     for candidate_position, candidate_token_id in zip(
+         second_stage_positions, candidate_token_ids, strict=True

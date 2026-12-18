@@ -89,3 +89,39 @@ python -m benchmarks.eval.benchmark_minicpmo_baselines report --inputs pilot --r
 [诊断补丁](replay.patch) 仅供独立实验进程，用 git apply 在 Omni 35c366d 根目录应用，其他海光兼容配置沿用本页条件。按上述顺序分别发送 32 秒输入，使用前述 record 方法、每场一个新会话、每条只跑一轮，按媒体时间检查 response.created。任何重试都需重启服务从第一场开始。禁止在多用户服务加载，会在会话间交换实验音频表示。实机版记录摘要和分数，公开精简版在不匹配时直接报错，不导出中间数据，已核验补丁应用和语法，未单独重跑精简版。
 
 官方参考代码中 MiniCPM-o 4.5 的 top_k / force_listen_count 默认组合为 100 / 0，Omni 本次为 20 / 3。两者先判断 chunk EOS，再处理候选分布。上表只比较同一 Omni 配置内的干预，不能将参考代码的默认差异视为漏答原因。
+
+## 当前 Mel 与音频编码器历史交叉重放
+
+在同一适配服务沿用种子 1729，A 为原始，B 为延后 250 ms。八场新会话的顺序是 A、B、A 换 Mel、B 换 Mel、A 换编码器 KV、B 换编码器 KV、B、A。仅在第 10 个单元进入音频编码器前替换对应变量，重新计算 embedding 并继续。每场核对原来的当前 Mel、500 帧音频编码器 K/V 摘要，以及 206 个位置、36 层 Thinker 历史 K/V 和前缀状态。八场输入协议检查通过，400 个音频包均按序确认、丢弃 0 ms。
+
+|受体历史|当前 Mel|编码器历史|Listen 原始值|另抽 16 次选监听|第 10 秒回应|
+|---|---|---|---:|---:|---|
+|A|A|A|14.3750|10|是|
+|B|B|B|14.0625|16|否|
+|A|B|A|14.1875|16|否|
+|B|A|B|14.6250|9|是|
+|A|A|B|14.4375|10|是|
+|B|B|A|14.0625|16|否|
+
+末两场对照复测匹配。八场的 Mel 阈值均为 -8.982281684875488，目标 Mel 形状为 1×80×104。对于这一公开录音、种子和目标单元，改变当前 Mel 足以双向改变回应，单独交换编码器历史不会翻转。A 与 B 改变声学特征在一秒单元内的位置，不能据此推断所有分块或所有噪声条件。
+
+**官方对照。** 使用 checkpoint 的 StreamingMelProcessorExact 完整窗口处理器核对 A、B，目标单元 CPU Mel 摘要与 Omni 的增量处理器分别完全匹配（2/2）。官方 checkpoint 文本循环采用 Transformers 4.51.0，按上游 benchmark_minicpmo_official_loop.py 执行。原脚本即使 generate_audio=False 也会初始化 Token2wav，因隔离环境无 stepaudio2 而失败。诊断版仅跳过 model.init_tts 的调用，文本推理和采样均保留；没有验证官方语音合成。固定 torch.manual_seed(1729)，官方的 multinomial 与 Omni 的按单元/步派生抽样方法不同。
+
+|配置|A 出现非监听、非空文本的单元|B 出现非监听、非空文本的单元|
+|---|---|---|
+|matched（top_k=20，force_listen_count=3）|3,4,11,12,17,18,26,27,28|3,4,11,12,13,14,26,27,28|
+|official（top_k=100，force_listen_count=0）|1–7,26–31|0–8,11–13,26–31|
+
+默认配置在问候之前已经产生文本，因此不能把这些单元全部计为有效问候回应。matched 配置下参考循环也出现位置敏感性，具体漏答单元与 Omni 不同。证据支持当前声学表示影响采样，尚无明确的框架 Mel 实现错误或首句丢失修复。
+
+### 复现入口
+
+```sh
+python mel_inputs.py pilot mel_inputs
+# 在独立 Omni 35c366d checkout 上应用 mel_replay.patch 后，沿用前文
+# record --inputs mel_inputs --rounds 1；按 trials.json 顺序执行，不得同时开两场。
+# 在 Transformers 4.51.0 的独立环境核对 checkpoint processor：
+python ref_mel.py "$MODEL_DIR" mel_inputs
+```
+
+mel_inputs.py 在服务器已核对 8/8 PCM 摘要与事件列表与实测输入相同，ref_mel.py 已复跑核对两组。mel_replay.patch 按实测诊断整理，检查过 git apply 与语法，整理版未重跑模型。补丁只能用于独立诊断服务，会交换指定公开录音会话中的中间张量。任何重试应重启，严禁部署至共享服务。官方循环可使用上游参考脚本加文本模式初始化跳过这一诊断改动，完整语音路径仍需真实 Token2wav 环境。
