@@ -65,8 +65,15 @@ def read_run(directory, concurrency):
     if Counter(row["repeat"] for row in rows) != sizes:
         raise ValueError("request counts disagree with results.json")
     fingerprint = summary["provenance"]["artifacts"]["evaluation_input_sha256"]
-    settings = (summary["benchmark"], options["language"], options["temperature"],
-                options["max_tokens"])
+    settings = {key: options[key] for key in ("language", "temperature", "max_tokens")}
+    settings["benchmark"] = summary["benchmark"]
+    # Schema 3 gained optional controls without changing the input fingerprint.
+    for key in (
+        "asr", "stream", "cache", "warmup", "request_rate", "arrival_seed",
+        "seed", "top_p", "top_k", "repetition_penalty",
+    ):
+        if key in options:
+            settings[key] = options[key]
     return rows, fingerprint, settings
 
 
@@ -74,7 +81,7 @@ def compare_runs(before, after, concurrency):
     a, a_sha, settings_a = read_run(before, concurrency)
     b, b_sha, settings_b = read_run(after, concurrency)
     if settings_a != settings_b:
-        raise ValueError("benchmark, language or decoding options differ")
+        raise ValueError("benchmark, decoding or load settings differ")
     return compare(a, b, a_sha, b_sha)
 
 

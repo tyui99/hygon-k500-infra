@@ -62,7 +62,7 @@ counts = compare(baseline_records, candidate_records, baseline_sha256, candidate
 python3 tools/omni_asr_pairs.py "$BASE" "$CANDIDATE" --concurrency 8
 ```
 
-检查任务名、语言、温度、最大生成长度、输入指纹、轮次和每轮请求数，再按 repeat 与 id 配对。不接受部分运行或多组同并发负载。缺省计数为零，未评分配对单列。输入摘要不覆盖所有服务端选项，仍需人工核对模型、评分器、硬件与服务配置。不要将原始结果目录上传。
+检查任务名、语言、解码参数（含 ASR 回退比例）、流式模式、缓存、预热、请求速率与随机种子、输入指纹、轮次和每轮请求数，再按 repeat 与 id 配对。不接受部分运行或多组同并发负载。缺省计数为零，未评分配对单列。输入摘要不覆盖所有服务端选项，仍需人工核对模型、评分器、硬件与服务配置。不要将原始结果目录上传。
 
 ## 追加验证 · 单卡 ASR ABBA
 
