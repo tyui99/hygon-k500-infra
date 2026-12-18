@@ -1,16 +1,36 @@
-# K100 Omni ASR
+# 海光 K500SM_AI 单卡推理实验
 
-**把语音识别模型搬上海光 DCU，最费时间的往往是找出哪一层出了问题。** 例如，明明只想转录一段音频，服务却可能在启动时就卡在另一个模型的编译上。
+在海光 DCU 上复现 SGLang-Omni 语音推理，定位并发引起的转写差异，测量确定性算子的代价。首次部署请从下方 **Qwen3-ASR-0.6B 单请求** 开始。1.7B 和 MiniCPM-o 使用各自的实验配置。
 
-这里用 SGLang-Omni 在海光单卡上跑通了 Qwen3-ASR-0.6B。你可以先对照设备和依赖版本，再按报错找到对应的补丁，最后用同一段公开音频核对转录结果。换环境时，也能从第一个出现差异的地方查起。
+**实测硬件**　[K500SM_AI](https://cngpu.org/cards/dcu-k500sm-ai/) · gfx928 · 120 CU · 64 GiB 级 · 单卡。仓库名和环境变量保留早期 K100 标识。K100-AI、BW1000 未验证。
 
-**实测范围**　海光 K500SM_AI · gfx928 · 120 CU · 64 GiB 级 · 单卡单请求。社区已[单独收录 K500SM_AI](https://cngpu.org/cards/dcu-k500sm-ai/)。128 CU 的 K100-AI、BW1000 和其他 DTK 组合未验证。
+## 从问题找到实验
 
-[真机记录](results/README.md) · [安装细节](docs/reproduction.md) · [架构走读](docs/architecture.md) · [故障与补丁清单](docs/patches.md) · [参考与许可](docs/sources.md)
+| 想验证什么 | 入口与实测结论 |
+|---|---|
+| 能否完成第一条转录 | [环境预检与安装](docs/reproduction.md) · [分层补丁](docs/patches.md) · [0.6B 真机记录](results/README.md) |
+| 相同并发复测，哪些句子变了 | [1.7B SeedTTS 复测与配对命令](experiments/qkv/paired.md) · 英文同配置复测 1,088 对，2 对归一化文本变化 |
+| 确定性推理能否保住吞吐 | [QKV 最小复现](experiments/qkv/README.md) · [双模型对照](experiments/qkv/selective.md) · 尚未同时满足吞吐保留 95% 和错误率不升 |
+| BMM 资源不足怎么复现 | [三种精度与布局](experiments/bmm/README.md) · 确定性内核默认通过 29/36，调整后 36/36。普通推理仍优先原生 |
+| MiniCPM-o 为什么漏答 | [服务适配](experiments/minicpm_o/README.md) · [轻声问候与噪声对照](experiments/greetings/README.md) · 前端处理未改善带噪问候 |
 
-[独立实验：BF16 QKV 最小复现](experiments/qkv/README.md) · 无需模型或音频。
+### Qwen3-ASR-1.7B · SeedTTS
 
-## 先确认你有合适的基础镜像
+海光适配服务，DTK 26.04、SGLang 1.0.0、Omni 35c366d。官方 benchmark 客户端，warm、并发 32，同一服务依次运行。请求含重复音频。
+
+| 语言 | 已评分 / 请求 | 错误率 | 请求/秒 | P95 请求耗时 |
+|---|---:|---:|---:|---:|
+| 英文 | 1088/1088 | WER 1.2107% | 34.13 | 1.184 s |
+| 中文 | 2020/2020 | CER 0.6173% | 37.02 | 1.127 s |
+| 英文复测 | 1088/1088 | WER 1.2031% | 33.85 | 1.190 s |
+
+[配对工具](tools/omni_asr_pairs.py) 可直接读取已有结果。接入官方 CLI 的版本见 [Omni #5384](https://github.com/sgl-project/sglang-omni/pull/5384)。复测差异不能解释为优化收益。
+
+[架构走读](docs/architecture.md) · [参考与许可](docs/sources.md) · [独立实验：AdamW](experiments/adamw/README.md)
+
+## Qwen3-ASR-0.6B 单请求复现
+
+### 先确认你有合适的基础镜像
 
 | 前提 | 已验证的组合 |
 |---|---|
