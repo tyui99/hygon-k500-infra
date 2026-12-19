@@ -1,0 +1,53 @@
+schema_version: cngpu-manifest/v1
+name: hygon-k500-infra
+repo: https://github.com/tyui99/hygon-k500-infra
+hardware: dcu-k500sm-ai
+status: verified
+summary: K500SM_AI deployment, deterministic operators, communication and training diagnostics.
+scope:
+  - inference
+  - training
+  - communication
+  - diagnostics
+frameworks:
+  - SGLang
+  - SGLang-Omni
+  - PyTorch
+  - Triton
+provides:
+  - id: k500-omni-asr-serving
+    kind: stack
+    type: serving-stack
+    name: K500 SGLang-Omni ASR deployment
+    tasks: [sglang-omni, asr, inference, dtk]
+    repo_path: README.md
+  - id: k500-batch-invariant-bmm-diagnostic
+    kind: tool
+    type: operator-diagnostic
+    name: K500 batch-invariant BMM diagnostic
+    tasks: [sglang, bmm, triton, determinism]
+    repo_path: experiments/bmm
+  - id: k500-adamw-spectral-training-recipe
+    kind: recipe
+    type: training-diagnostic
+    name: K500 AdamW training-cycle diagnostic
+    tasks: [training, adamw, triton, bf16, pytorch]
+    repo_path: experiments/adamw
+  - id: k500-pcie-rccl-diagnostics
+    kind: tool
+    type: communication-diagnostic
+    name: K500 PCIe peer copy and RCCL graph diagnostics
+    tasks: [p2p, hip, rccl, tensor-parallel, training]
+    repo_path: experiments/communication
+  - id: k500-ddp-training-diagnostic
+    kind: recipe
+    type: distributed-training-diagnostic
+    name: K500 fixed-global-batch DDP training diagnostic
+    tasks: [training, ddp, rccl, adamw, pytorch]
+    repo_path: experiments/ddp
+  - id: k500-minicpmo-tp2-serving
+    kind: recipe
+    type: tensor-parallel-serving
+    name: K500 MiniCPM-o tensor-parallel serving recipe
+    tasks: [sglang-omni, inference, tensor-parallel, rccl, asr]
+    repo_path: experiments/tp2

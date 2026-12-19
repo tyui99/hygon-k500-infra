@@ -4,6 +4,13 @@
 
 **实测硬件**　[K500SM_AI](https://cngpu.org/cards/dcu-k500sm-ai/) · gfx928 · 120 CU · 64 GiB 级 · 单卡模型与双卡通信。部分兼容环境变量保留早期 K100 标识，部署前确认实际卡型。K100-AI、BW1000 未验证。
 
+本仓库提供 [CNGPU manifest](cngpu.yaml)，可在初始化好 K500 后端的 cngpu-kit 中通过本地目录发现已有能力，数据卡片合入后也可走官方同步目录。K500 后端仍在 [cngpu-kit #1](https://github.com/cngpu/cngpu-kit/pull/1) 审查中。
+
+```sh
+cngpu --card dcu-k500sm-ai catalog --manifest-dir "$REPO" --json
+cngpu --card dcu-k500sm-ai cap search ddp --manifest-dir "$REPO" --json
+```
+
 ## 从问题找到实验
 
 | 想验证什么 | 入口与实测结论 |
