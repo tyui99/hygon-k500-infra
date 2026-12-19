@@ -24,7 +24,7 @@ def sync(world):
         dist.barrier(device_ids=[torch.cuda.current_device()])
 
 
-def run(seed, fused, bucket_mb, rank, world):
+def run(seed, fused, bucket_mb, rank, world, global_batch):
     frames.cache_clear()
     sync(world)
     start = time.perf_counter()
@@ -36,12 +36,12 @@ def run(seed, fused, bucket_mb, rank, world):
     for tensor in train:
         offsets.append(offsets[-1] + len(tensor))
     starts = []
-    for index in range(STEPS * GLOBAL_BATCH):
+    for index in range(STEPS * global_batch):
         k = index % len(train)
         starts.append(offsets[k] + int(torch.randint(len(train[k]) - 72, (1,))))
     src = torch.cat(train).cuda()
-    local_batch = GLOBAL_BATCH // world
-    indices = (torch.tensor(starts, device="cuda").view(STEPS, GLOBAL_BATCH)
+    local_batch = global_batch // world
+    indices = (torch.tensor(starts, device="cuda").view(STEPS, global_batch)
                [:, rank * local_batch:(rank + 1) * local_batch])
     indices = indices[..., None] + torch.arange(72, device="cuda")
     data = src.index_select(0, indices.flatten()).view(STEPS, local_batch, 72, 1024)
@@ -99,7 +99,7 @@ def run(seed, fused, bucket_mb, rank, world):
     delta = torch.cat([(p.detach() - old).flatten() for p, old in zip(params, initial)]).cpu()
     result = dict(seed=seed, fused=fused, bucket_mb=bucket_mb, world=world,
                   cycle_ms=float(timing[0]), step_ms=float(timing[1]),
-                  global_batch=GLOBAL_BATCH)
+                  global_batch=global_batch)
     for name in ("avg_backward_compute_time", "avg_backward_comm_time",
                  "avg_backward_compute_comm_overlap_time"):
         if name in diagnostics:
@@ -112,6 +112,8 @@ def main(args):
     world = int(os.environ.get("WORLD_SIZE", "1"))
     if world not in (1, 2) or torch.cuda.device_count() != world:
         raise RuntimeError("Expose exactly the allocated device count")
+    if args.global_batch <= 0 or args.global_batch % world:
+        raise ValueError("global batch must be positive and divisible by world size")
     torch.cuda.set_device(int(os.environ.get("LOCAL_RANK", "0")))
     prop = torch.cuda.get_device_properties(torch.cuda.current_device())
     if not prop.gcnArchName.startswith("gfx928") or prop.multi_processor_count != 120:
@@ -131,7 +133,7 @@ def main(args):
         for seed in (6101, 6301):
             reference = None
             for fused, bucket in order:
-                value = run(seed, fused, bucket, rank, world)
+                value = run(seed, fused, bucket, rank, world, args.global_batch)
                 if rank == 0:
                     record, losses, delta = value
                     if reference is None:
@@ -158,4 +160,5 @@ def main(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--global-batch", type=int, default=GLOBAL_BATCH)
     main(parser.parse_args())
