@@ -1,0 +1,6 @@
+arm,startup_s,graph_true_log_lines,graph_false_log_lines,async_launch_log_lines,pynccl_init_log_lines
+B1,173,40,61,2,1
+A1,227,40,59,1,0
+A2,253,40,60,1,0
+E1,213,0,100,2,1
+B2,201,40,59,2,1

@@ -13,7 +13,7 @@
 | 确定性推理能否保住吞吐 | [QKV 最小复现](experiments/qkv/README.md) · [双模型对照](experiments/qkv/selective.md) · 尚未同时满足吞吐保留 95% 和错误率不升 |
 | BMM 资源不足怎么复现 | [三种精度与布局](experiments/bmm/README.md) · 确定性内核默认通过 29/36，调整后 36/36。普通推理仍优先原生 |
 | 训练更新能否更快 | [AdamW 频谱预测代理](experiments/adamw/README.md) · 两张卡分别核验固定超参下的训练损失与更新；[固定全局 batch 双卡 DDP](experiments/ddp/README.md) |
-| 两张卡如何通信 | [PCIe、P2P、RCCL 与图重放](experiments/communication/README.md) · 双卡微基准和可复现实验 |
+| 两张卡如何通信 | [PCIe、P2P、RCCL 与图重放](experiments/communication/README.md) · 双卡微基准；[MiniCPM-o TP1/TP2](experiments/tp2/README.md) 实机推理对照 |
 | MiniCPM-o 为什么漏答 | [服务适配](experiments/minicpm_o/README.md) · [轻声问候与反事实重放](experiments/greetings/README.md) · 当前 Mel 的位置敏感性已实测；[上游评测 PR](https://github.com/sgl-project/sglang-omni/pull/5413) |
 
 ### Qwen3-ASR-1.7B · SeedTTS
