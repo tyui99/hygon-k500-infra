@@ -15,7 +15,7 @@ k8trainmatch，沿用 8 帧 FLEURS 频谱预测代理，双方均在设备上取
 
 [逐轮数值](matched.csv) 来自现场脚本。0 为冷原生，1 为冷融合，2 为热融合，3 为热原生。按 arm 求均值，每组 8 行。误差以各随机种子首轮为参考，包含 128 次训练损失、8 次验证损失和最终参数更新。采样和训练均来自公开测试音频的固定子集，只用于系统诊断，不用于评估模型泛化。
 
-使用 K500SM_AI 单卡、DTK 26.04、厂商 PyTorch 2.9、Triton 和 soundfile。按[固定版本音频准备步骤](https://github.com/tyui99/k100-omni-asr/blob/7e6b898d03d9bd915079db5478571a33cc323a51/results/encoder/README.md)只准备中英文 FLEURS 文件，无需启动服务。在音频目录内将 REPO 指向本分支根目录，确认当前默认设备是已分配的空闲卡后运行：
+使用 K500SM_AI 单卡、DTK 26.04、厂商 PyTorch 2.9、Triton 和 soundfile。按[固定版本音频准备步骤](https://github.com/tyui99/hygon-k500-infra/blob/7e6b898d03d9bd915079db5478571a33cc323a51/results/encoder/README.md)只准备中英文 FLEURS 文件，无需启动服务。在音频目录内将 REPO 指向本分支根目录，确认当前默认设备是已分配的空闲卡后运行：
 
 ```sh
 python3 "$REPO/experiments/adamw/cycle.py"

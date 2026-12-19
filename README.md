@@ -2,7 +2,7 @@
 
 在海光 DCU 上复现 SGLang-Omni 语音推理，定位并发引起的转写差异，开展确定性算子、双卡通信和小规模训练优化实验。首次部署请从下方 **Qwen3-ASR-0.6B 单请求** 开始。1.7B 和 MiniCPM-o 使用各自的实验配置。
 
-**实测硬件**　[K500SM_AI](https://cngpu.org/cards/dcu-k500sm-ai/) · gfx928 · 120 CU · 64 GiB 级 · 单卡模型与双卡通信。仓库名和环境变量保留早期 K100 标识。K100-AI、BW1000 未验证。
+**实测硬件**　[K500SM_AI](https://cngpu.org/cards/dcu-k500sm-ai/) · gfx928 · 120 CU · 64 GiB 级 · 单卡模型与双卡通信。部分兼容环境变量保留早期 K100 标识，部署前确认实际卡型。K100-AI、BW1000 未验证。
 
 ## 从问题找到实验
 
@@ -47,7 +47,7 @@
 ## 获取项目
 
 ```bash
-git clone https://github.com/tyui99/k100-omni-asr.git
+git clone https://github.com/tyui99/hygon-k500-infra.git
 cd k100-omni-asr
 ```
 
