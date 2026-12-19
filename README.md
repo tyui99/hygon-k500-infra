@@ -55,7 +55,7 @@ cngpu --card dcu-k500sm-ai cap search ddp --manifest-dir "$REPO" --json
 
 ```bash
 git clone https://github.com/tyui99/hygon-k500-infra.git
-cd k100-omni-asr
+cd hygon-k500-infra
 ```
 
 ## 从仓库根目录开始
