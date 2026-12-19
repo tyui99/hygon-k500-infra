@@ -87,15 +87,15 @@ async def asr_request(session, base, item):
                 hash=digest(json.dumps(hyp, ensure_ascii=False)))
 
 
-async def measure(session, base, name, request, inputs, concurrency):
+async def measure(session, bases, name, request, inputs, concurrency):
     slots = asyncio.Semaphore(concurrency)
 
-    async def one(item):
+    async def one(index, item):
         async with slots:
-            return await request(session, base, item)
+            return await request(session, bases[index % len(bases)], item)
 
     started = time.perf_counter()
-    rows = await asyncio.gather(*(one(item) for item in inputs))
+    rows = await asyncio.gather(*(one(index, item) for index, item in enumerate(inputs)))
     elapsed = time.perf_counter() - started
     result = dict(task=name, concurrency=concurrency, requests=len(rows),
                   wall_s=elapsed, requests_s=len(rows) / elapsed,
@@ -114,7 +114,11 @@ async def measure(session, base, name, request, inputs, concurrency):
 
 
 async def main(args):
-    base = args.url.rstrip("/") + "/v1"
+    bases = [url.rstrip("/") + "/v1" for url in (args.url or ["http://127.0.0.1:23879"])]
+    if len(bases) not in (1, 2) or len(set(bases)) != len(bases):
+        raise ValueError("Expected one endpoint or two distinct replicas")
+    if not args.concurrency or any(value < 1 for value in args.concurrency) or len(set(args.concurrency)) != len(args.concurrency):
+        raise ValueError("Expected distinct positive concurrency levels")
     inputs = {}
     for lang in ("zh", "en"):
         values = Path(lang + ".lst").read_text().splitlines()
@@ -122,16 +126,18 @@ async def main(args):
             raise ValueError("expected 8 public FLEURS clips per language")
         inputs[lang] = [(lang, i, row) for i, row in enumerate(values)]
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as session:
-        await text_request(session, base, 97)
-        for lang in inputs:
-            await asr_request(session, base, inputs[lang][0])
-        for concurrency in (1, 4):
-            await measure(session, base, "text", text_request, range(1, 17), concurrency)
+        for base in bases:
+            await text_request(session, base, 97)
+            for lang in inputs:
+                await asr_request(session, base, inputs[lang][0])
+        for concurrency in args.concurrency:
+            await measure(session, bases, "text", text_request, range(1, 17), concurrency)
             for lang, values in inputs.items():
-                await measure(session, base, lang, asr_request, values, concurrency)
+                await measure(session, bases, lang, asr_request, values, concurrency)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--url", default="http://127.0.0.1:23879")
+    parser.add_argument("--url", action="append", help="Repeat for two independent replicas")
+    parser.add_argument("--concurrency", type=int, nargs="+", default=[1, 4])
     asyncio.run(main(parser.parse_args()))

@@ -48,6 +48,6 @@ provides:
   - id: k500-minicpmo-tp2-serving
     kind: recipe
     type: tensor-parallel-serving
-    name: K500 MiniCPM-o tensor-parallel serving recipe
-    tasks: [sglang-omni, inference, tensor-parallel, rccl, asr]
-    repo_path: experiments/tp2
+    name: K500 MiniCPM-o two-card serving recipe
+    tasks: [sglang-omni, inference, tensor-parallel, replicas, rccl, asr]
+    repo_path: experiments/replicas

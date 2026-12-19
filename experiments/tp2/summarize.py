@@ -5,22 +5,23 @@ import itertools
 import json
 from pathlib import Path
 
-EXPECTED = {(task, concurrency): count
+def expected_groups(levels):
+    return {(task, concurrency): count
             for task, count in (("text", 16), ("zh", 8), ("en", 8))
-            for concurrency in (1, 4)}
+            for concurrency in levels}
 
 
-def read(path):
+def read(path, expected):
     rows = {}
     for line in path.read_text().splitlines():
         record = json.loads(line)
         key = record["task"], record["concurrency"]
-        if key in rows or record["requests"] != EXPECTED.get(key):
+        if key in rows or record["requests"] != expected.get(key):
             raise ValueError("Unexpected or duplicated benchmark group")
         if len(record["hashes"]) != record["requests"]:
             raise ValueError("Incomplete sample identities")
         rows[key] = record
-    if rows.keys() != EXPECTED.keys():
+    if rows.keys() != expected.keys():
         raise ValueError("Incomplete benchmark")
     return rows
 
@@ -32,7 +33,7 @@ def write_csv(path, columns, rows):
         writer.writerows(rows)
 
 
-def summarize(runs, output):
+def summarize(runs, output, expected):
     metrics = []
     for label, groups in runs.items():
         for (task, concurrency), row in groups.items():
@@ -48,7 +49,7 @@ def summarize(runs, output):
                                 reference_units=row.get("reference_units")))
     paired = []
     for (before, a), (after, b) in itertools.combinations(runs.items(), 2):
-        for task, concurrency in EXPECTED:
+        for task, concurrency in expected:
             x, y = a[task, concurrency], b[task, concurrency]
             if (x["hashes"].keys() != y["hashes"].keys()
                     or x.get("reference_units") != y.get("reference_units")):
@@ -67,11 +68,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("runs", nargs="+", help="Unique labels followed by = and each JSONL path")
+    parser.add_argument("--concurrency", type=int, nargs="+", default=[1, 4])
     args = parser.parse_args()
+    expected = expected_groups(args.concurrency)
     inputs = {}
     for item in args.runs:
         label, filename = item.split("=", 1)
         if not label or label in inputs:
             parser.error("Run labels must be nonempty and unique")
-        inputs[label] = read(Path(filename))
-    summarize(inputs, args.output)
+        inputs[label] = read(Path(filename), expected)
+    summarize(inputs, args.output, expected)

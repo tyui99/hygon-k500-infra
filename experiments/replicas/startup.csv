@@ -1,0 +1,7 @@
+arm,replica,startup_s,rank_weight_load_s,graph_true_log_lines,graph_false_log_lines
+A1,0,115,"6.10,6.11",44,73
+B1,0,121,"7.54",27,45
+B1,1,117,"7.52",30,41
+B2,0,119,"7.55",27,45
+B2,1,119,"7.52",30,41
+A2,0,119,"5.37,5.71",44,71
