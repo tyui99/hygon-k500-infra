@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import time
+from contextlib import nullcontext
 from datetime import timedelta
 from pathlib import Path
 
@@ -24,29 +25,51 @@ def sync(world):
         dist.barrier(device_ids=[torch.cuda.current_device()])
 
 
-def run(seed, fused, bucket_mb, rank, world, global_batch):
-    frames.cache_clear()
-    sync(world)
-    start = time.perf_counter()
+def prepare(seed, rank, world, global_batch, steps=STEPS, block_type=Block):
     train = [frames(lang, i) for i in range(6) for lang in ("zh", "en")]
     held = [frames(lang, i) for i in (6, 7) for lang in ("zh", "en")]
     torch.manual_seed(seed)
-    net = nn.Sequential(Block(), Block()).cuda()
+    net = nn.Sequential(block_type(), block_type()).cuda()
     offsets = [0]
     for tensor in train:
         offsets.append(offsets[-1] + len(tensor))
     starts = []
-    for index in range(STEPS * global_batch):
+    for index in range(steps * global_batch):
         k = index % len(train)
         starts.append(offsets[k] + int(torch.randint(len(train[k]) - 72, (1,))))
     src = torch.cat(train).cuda()
     local_batch = global_batch // world
-    indices = (torch.tensor(starts, device="cuda").view(STEPS, global_batch)
+    indices = (torch.tensor(starts, device="cuda").view(steps, global_batch)
                [:, rank * local_batch:(rank + 1) * local_batch])
     indices = indices[..., None] + torch.arange(72, device="cuda")
-    data = src.index_select(0, indices.flatten()).view(STEPS, local_batch, 72, 1024)
+    data = src.index_select(0, indices.flatten()).view(steps, local_batch, 72, 1024)
     valid = torch.cat([t[:-8] for t in held]).cuda()
     target = torch.cat([t[8:] for t in held]).cuda()
+    return net, data, valid, target
+
+
+def accumulated_backward(model, batch, microbatch, world):
+    chunks = batch.split(microbatch)
+    losses = []
+    for index, part in enumerate(chunks):
+        # DDP needs a single collective after the last local microbatch.
+        context = model.no_sync() if world > 1 and index < len(chunks) - 1 else nullcontext()
+        with context:
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                loss = F.mse_loss(model(part[:, :64]), part[:, 8:])
+            (loss / len(chunks)).backward()
+        losses.append(loss.detach())
+    return torch.stack(losses).mean()
+
+
+def run(seed, fused, bucket_mb, rank, world, global_batch, microbatch=None, block_type=Block):
+    local_batch = global_batch // world
+    if microbatch is not None and (microbatch <= 0 or local_batch % microbatch):
+        raise ValueError("microbatch must divide the local batch")
+    frames.cache_clear()
+    sync(world)
+    start = time.perf_counter()
+    net, data, valid, target = prepare(seed, rank, world, global_batch, block_type=block_type)
     params = list(net.parameters())
     initial = [p.detach().clone() for p in params]
     optimizer = torch.optim.AdamW(params, lr=1e-4, foreach=True, fused=False)
@@ -65,9 +88,12 @@ def run(seed, fused, bucket_mb, rank, world, global_batch):
             sync(world)
             steady = time.perf_counter()
         optimizer.zero_grad(set_to_none=True)
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            loss = F.mse_loss(model(data[step, :, :64]), data[step, :, 8:])
-        loss.backward()
+        if microbatch is not None and microbatch < local_batch:
+            loss = accumulated_backward(model, data[step], microbatch, world)
+        else:
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                loss = F.mse_loss(model(data[step, :, :64]), data[step, :, 8:])
+            loss.backward()
         if fused:
             update(params, moment1, moment2, step + 1)
         else:
@@ -133,9 +159,11 @@ def main(args):
         for seed in (6101, 6301):
             reference = None
             for fused, bucket in order:
-                value = run(seed, fused, bucket, rank, world, args.global_batch)
+                value = run(seed, fused, bucket, rank, world, args.global_batch, args.microbatch)
                 if rank == 0:
                     record, losses, delta = value
+                    if args.microbatch is not None:
+                        record["microbatch"] = args.microbatch
                     if reference is None:
                         reference = (losses, delta)
                         torch.save(dict(losses=losses, delta=delta), args.output / f"{seed}.pt")
@@ -161,4 +189,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--global-batch", type=int, default=GLOBAL_BATCH)
+    parser.add_argument("--microbatch", type=int, help="Optional fixed local microbatch size")
     main(parser.parse_args())

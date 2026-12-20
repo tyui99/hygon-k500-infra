@@ -19,7 +19,7 @@ cngpu --card dcu-k500sm-ai cap search ddp --manifest-dir "$REPO" --json
 | 相同并发复测，哪些句子变了 | [1.7B SeedTTS 复测与配对命令](experiments/qkv/paired.md) · 英文同配置复测 1,088 对，2 对归一化文本变化 |
 | 确定性推理能否保住吞吐 | [QKV 最小复现](experiments/qkv/README.md) · [双模型对照](experiments/qkv/selective.md) · 尚未同时满足吞吐保留 95% 和错误率不升 |
 | BMM 资源不足怎么复现 | [三种精度与布局](experiments/bmm/README.md) · 确定性内核默认通过 29/36，调整后 36/36。普通推理仍优先原生 |
-| 训练更新能否更快 | [AdamW 频谱预测代理](experiments/adamw/README.md) · 两张卡分别核验固定超参下的训练损失与更新；[固定全局 batch 双卡 DDP](experiments/ddp/README.md) |
+| 训练更新能否更快 | [AdamW 频谱预测代理](experiments/adamw/README.md) · [固定全局 batch 双卡 DDP](experiments/ddp/README.md) · [跨拓扑数值定位与固定 microbatch](experiments/ddp/numerics.md) |
 | 两张卡如何通信 | [PCIe、P2P、RCCL 与图重放](experiments/communication/README.md) · 双卡微基准；[MiniCPM-o TP1/TP2](experiments/tp2/README.md) · [双副本与 TP2 部署对照](experiments/replicas/README.md) |
 | MiniCPM-o 为什么漏答 | [服务适配](experiments/minicpm_o/README.md) · [轻声问候与反事实重放](experiments/greetings/README.md) · 当前 Mel 的位置敏感性已实测；[上游评测 PR](https://github.com/sgl-project/sglang-omni/pull/5413) |
 
