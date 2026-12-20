@@ -112,3 +112,11 @@ python3 tools/omni_asr_pairs.py en-first en-second --concurrency 32
 |EN 2|1088/1088|666|WER 1.2031%|33.85|1.190|
 
 三次均无失败或漏评。两次英文输入指纹一致，1086 对归一化转写相同，1 对错误率下降，1 对转写变化但错误率相同。相同配置也会变化，本对照用于估计复测差异，不代表优化收益。运行退出有 semaphore 清理告警。仅公开聚合结果；原始请求文件含参考文本及转写。
+
+### 精度口径
+
+沿用固定 Omni 版本的[文本归一化与评分](https://github.com/sgl-project/sglang-omni/blob/35c366dede563250d52290402ada06dacb9932f1/benchmarks/tasks/asr.py)及[语料级统计](https://github.com/sgl-project/sglang-omni/blob/35c366dede563250d52290402ada06dacb9932f1/benchmarks/metrics/wer.py)。
+
+- 英文用 Whisper EnglishTextNormalizer 后按词计编辑错误。中文去除中英文标点（保留单引号）、普通及全角空格后，按字符计编辑错误。
+- 语料 WER/CER = Σ（替换 + 删除 + 插入）/ Σ（参考词数或字符数），仅对评分成功的请求汇总，以百分比表示。每个请求的错误数和参考长度进入总和，包括重复音频；错误率可能超过 100%。
+- 同时报告评分数/总请求数、不同音频数以及英文配对变化数。本次所有请求均成功评分。配对变化衡量复测一致性，错误率衡量转录与参考文本的差异，两者回答不同问题。
