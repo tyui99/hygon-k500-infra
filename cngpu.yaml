@@ -45,6 +45,12 @@ provides:
     name: K500 fixed-global-batch DDP training diagnostic
     tasks: [training, ddp, rccl, adamw, pytorch]
     repo_path: experiments/ddp
+  - id: k500-qwen3-asr-full-sft
+    kind: recipe
+    type: distributed-training-diagnostic
+    name: K500 Qwen3-ASR full-parameter SFT diagnostic
+    tasks: [training, asr, ddp, bf16, rccl, pytorch]
+    repo_path: experiments/asr_ddp
   - id: k500-minicpmo-tp2-serving
     kind: recipe
     type: tensor-parallel-serving
