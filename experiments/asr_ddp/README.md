@@ -240,3 +240,41 @@ HIP_VISIBLE_DEVICES="${SINGLE_GPU:?}" CUDA_VISIBLE_DEVICES="$SINGLE_GPU" \
 另一个容易误判的现象在文本侧。捕获到 822 个全部被屏蔽的查询位置，传回的 dO 最大绝对值为 0。比较 FP32 两种局部实现时，包含这些行的输出相对差约 48.8%，只保留 1,378 个有效位置后为 8.25e-7。BF16 仍需检查有效行。对掩码的布尔转换只适用于这里的 0/极小值约定，不能通用地转换位置偏置。
 
 参考 [PyTorch SDPA](https://docs.pytorch.org/docs/2.9/generated/torch.nn.functional.scaled_dot_product_attention.html) 的后端和掩码约定。社区的 [FlashMLA](https://github.com/deepseek-ai/FlashMLA) 和海光 [aiter-das](https://github.com/HYGON-AI/aiter-das) 提供注意力实现参考。本实验只报告当前 Torch 接口在该卡的观测值。
+
+### 音频反向行归约与逐段重算
+
+[复放入口](audio_rows.py) · [八臂原始计时和数值门槛](audio_rows.csv)。接上面的首步漂移诊断，仍用单卡原生 eager 对照、同一份模型和 FLEURS 切分。只拦截无掩码、无 dropout、等头数的 BF16 音频自注意力，保持文本路径、完整输出投影、损失、样本顺序和 AdamW 相同。进入准备好的数据目录，先按以下顺序运行。每次只暴露已分配的空闲卡。
+
+```bash
+export HIP_VISIBLE_DEVICES="${SINGLE_GPU:?}" CUDA_VISIBLE_DEVICES="$SINGLE_GPU"
+python "$REPO/experiments/asr_ddp/audio_rows.py" "$MODEL_DIR"
+# 核对 checkpoint 首批全模型梯度和 eager 自复跑后，再进入多步数值门和计时。
+python "$REPO/experiments/asr_ddp/audio_rows.py" "$MODEL_DIR" --phase paired
+```
+
+**首步筛查。** 固定第一个 batch 的八条和随机状态，比较所有可训练参数的梯度拼接向量，门槛为相对 L2 ≤ 0.001。前向按原顺序做 BF16 QK、FP32 softmax、概率转 BF16、乘 V。六次 loss 在该批次相同。两次独立进程均得到以下判定：
+
+|反向候选|首步相对差，公开脚本实机复核|决策|
+|---|---:|---|
+|delta32：BF16 dP，FP32 重算 P 与逐行 Σ(P·dP)|0.002440|停止|
+|tiled：每 32 个查询一片，FP32 dP 与行归约，累加 dK/dV|0.003179|停止|
+|native_tiled：同样切片，回到框架 softmax 反向|0.003013|停止|
+|checkpoint：不跨音频片段，在每个片段反向时按原顺序重建完整计算|4.86e-8|进入多步对照|
+|eager 原样重复|2.05e-8|噪声对照|
+
+delta32 仍用 BF16 矩阵乘计算 dP，先将乘积转为 FP32 再求和。tiled 还改变了分块形状与梯度累加顺序。这两条都在返回 Q/K/V 梯度前转回 BF16。native_tiled 是对照，使用这版 Torch 的私有 softmax 反向入口。这三条候选和原生首步的 BF16 损失相同，但均未通过梯度门。相对 eager 漂移更小和相对高精度解析式误差更小是不同的问题。
+
+编排说明：初轮脚本分别执行筛查与多步门控，公开入口合并了相同计算和计时协议。公开入口的默认首批模式在同一张卡复跑通过。下表是复跑值。第一次筛查中 checkpoint 的全量梯度相对差为 3.25e-8，原生重复为 1.03e-6；其余三个候选两次都在同一数量级。
+
+**计时的准入。** 单卡全参更新，batch 与本地 microbatch 都为 8，BF16 autocast。种子 6101、6301，每个种子从同一初态按原生、重算、原生各 6 步。每一臂都重建优化器。与各自首臂比较训练损失序列最大相对差、留出损失相对差、首步全参数梯度相对 L2、终点参数更新相对 L2，四项都要有限且 ≤0.001。两个种子通过才进入下一阶段。重算对原生两轮的梯度差最大 1.062e-6，参数更新差最大 1.832e-7，损失差为 0。
+
+**性能筛查。** 两个种子各做一次原生、重算、重算、原生四臂交错，每臂 12 步、前 2 步预热，余下 10 步按原脚本同步墙钟计时，首步梯度采集排除在计时之外。CSV 的 arm 0 是同种子对照，差异列留空。速度阶段 6 次配对复查全部通过，候选最大更新差 2.41e-7。聚合取四臂的样本吞吐算术均值，分段时间是各臂中位数再取均值。每种方法 40 个计时步，未检验长期收敛。
+
+|策略|样本/秒|步时 ms|反向 ms|峰值 allocated MiB|
+|---|---:|---:|---:|---:|
+|原生|6.692|1186.11|610.67|23690.97|
+|片段内重算|6.038|1318.25|746.72|23528.60|
+
+重算吞吐约为原生的 90.2%，平均峰值只减少约 162 MiB。反向多花的时间与整步差额接近。保留作精度控制，默认训练继续使用原生路径。
+
+实现对照：[DeepSeek FlashMLA 的反向行点积](https://github.com/deepseek-ai/FlashMLA/blob/98cea9223/csrc/cuda_kernels/sm100/prefill/dense/kernel/sm100_fmha_bwd_kernel_tma_warpspecialized.hpp#L297) 和 [海光 aiter-das 的 MHA 反向接口](https://github.com/HYGON-AI/aiter-das/blob/56e7609f1/aiter/ops/mha.py#L77) 提供了高精度归约和前向保存量的检查入口。这里实测的是原生 Torch 复算和逐片手写反向。没有把其他硬件的内核数据移入本表。
