@@ -123,3 +123,29 @@ python "$REPO/experiments/asr_ddp/whisper.py" "$MINICPM_CHECKPOINT" --steps 64 >
 # 若出现 Divergence，检查 metrics.jsonl 的两臂，再单独运行
 python "$REPO/experiments/asr_ddp/shadow.py" "$MINICPM_CHECKPOINT" "$PRIVATE/metrics.jsonl" > "$PRIVATE/shadow.jsonl"
 ```
+
+## 迁移复查 · 固定一张卡复跑原生 AdamW
+
+**数值复现通过的条件是开启确定性控制。默认路径仍未过线。** 固定 [Whisper 音频骨干](#adamw-迁移检查--minicpm-o-45-音频骨干)、BF16 autocast、学习率、输入、种子、参数初始化与 64 次更新。两组分别在同一张卡上从头做 foreach (A1)、foreach (A2)、MatchedAdamW (B)。两组共 384 步。每组只跟自己的第一轮作比较，采用前述 0.001 门槛。A/A 衡量原生训练自身重跑的波动，不能将 A/B 的差简单减去 A/A。
+
+|设置|比较|首次出现损失差|64 步中损失不同|参数更新相对 L2 差|留出损失相对差|
+|---|---|---:|---:|---:|---:|
+|默认|A1 与 A2|22|40|4.8402%|4.1520%|
+|默认|A1 与 B|19|42|4.1172%|41.8536%|
+|确定性|A1 与 A2|无|0|0|0|
+|确定性|A1 与 B|无|0|0|0|
+
+[每步训练损失](same_device_loss.csv) · [参数、矩与留出损失](same_device_gate.csv) · [固定损失复跑](fixed_loss.py)
+
+把问题移到优化器调用前。对第一批样本保留同一个前向计算图，清空梯度后反向四次，全程没有参数更新。默认设置下，368 个可训练参数张量中有两个出现差异，分别是 `encoder.conv1.weight` 和 `encoder.conv2.weight`。相对第一次反向，后面三次各有 2、1、1 个张量发生变化，最大绝对差 `7.6293945e-6`。相同方法开启确定性控制时为 0、0、0。固定梯度的[优化器影子对照](shadow.py)此前也得到 64 步完全一致。这说明反向阶段已有可观测波动，观察位置还不足以指认具体的卷积内核。
+
+确定性组同时启用 `torch.use_deterministic_algorithms(True)` 和后端 deterministic 标志，关闭 benchmark。64 步后两次原生与候选的损失、参数、一阶矩、二阶矩及留出损失逐一相同。确定性组与默认组首臂也有 60 步训练损失不同。这个开关改变了计算路径，不能用结果证明两条路径全程等价。固定反向的诊断用另一张空闲同型卡，默认与确定性成对；独立训练的六臂在同一张物理卡上执行。当前目标仅是数值迁移，不对这组三臂的执行时间排名。
+
+在同一模型、FLEURS 目录与已通过预检的单卡环境执行。保留检查点原件和配对输入。诊断模式会完整记录三臂，即使出现超阈漂移，也不进入性能验收。正常测速仍沿用原有的首次偏差停止逻辑。
+
+```bash
+exp="$REPO/experiments/asr_ddp"
+python "$exp/whisper.py" "$MINICPM_CHECKPOINT" --steps 64 --native-repeat > "$PRIVATE/native.jsonl"
+python "$exp/fixed_loss.py" "$MINICPM_CHECKPOINT" > "$PRIVATE/grad.jsonl"
+python "$exp/whisper.py" "$MINICPM_CHECKPOINT" --steps 64 --native-repeat --deterministic > "$PRIVATE/deterministic.jsonl"
+```

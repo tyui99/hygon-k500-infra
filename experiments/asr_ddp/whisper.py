@@ -1,6 +1,7 @@
 """Single-card optimizer comparison on the public MiniCPM-o Whisper backbone."""
 import argparse
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -104,7 +105,7 @@ def energy(a, b):
                for x, y in zip(a, b, strict=True))
 
 
-def main(root, steps):
+def main(root, steps, *, control=False):
     if steps < 16:
         raise ValueError("Need at least 16 steps")
     pool = features()
@@ -115,7 +116,8 @@ def main(root, steps):
     net.cuda()
     reference = None
     base = None
-    for mode in ("foreach", "matched", "matched", "foreach"):
+    order = ("foreach", "foreach", "matched") if control else ("foreach", "matched", "matched", "foreach")
+    for mode in order:
         net.zero_grad(set_to_none=True)
         net.load_state_dict(initial)
         torch.manual_seed(6101)
@@ -137,7 +139,10 @@ def main(root, steps):
                                  for a, b in zip(result["rows"], base["rows"], strict=True))
         result["val_rel"] = abs(result["holdout"] / base["holdout"] - 1)
         print(json.dumps(result, allow_nan=False), flush=True)
-        if max(result["update_rel_l2"], result["loss_rel"], result["val_rel"]) > 1e-3:
+        drift = max(result["update_rel_l2"], result["loss_rel"], result["val_rel"])
+        if control and drift > 1e-3:
+            print("Outside paired tolerance, diagnostic only", file=sys.stderr)
+        if not control and drift > 1e-3:
             raise RuntimeError("Divergence: stop before reporting a speedup")
         del state
 
@@ -146,5 +151,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("--steps", type=int, default=64)
+    parser.add_argument("--native-repeat", action="store_true",
+                        help="Run two native arms and one matched arm for diagnosis only")
+    parser.add_argument("--deterministic", action="store_true",
+                        help="Request deterministic algorithms for the paired control")
     args = parser.parse_args()
-    main(args.checkpoint, args.steps)
+    if args.deterministic and not args.native_repeat:
+        parser.error("--deterministic requires --native-repeat")
+    if args.deterministic:
+        with torch.backends.cudnn.flags(deterministic=True, benchmark=False):
+            torch.use_deterministic_algorithms(True)
+            main(args.checkpoint, args.steps, control=True)
+    else:
+        main(args.checkpoint, args.steps, control=args.native_repeat)
