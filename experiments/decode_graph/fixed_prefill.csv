@@ -1,0 +1,7 @@
+case,rows,audio_tokens,prompt_tokens,encoder_single_max_abs,qkv_single_neq,qkv_single_max_abs,kv_single_neq,kv_single_max_abs,encoder_neighbor_neq,qkv_neighbor_neq,kv_neighbor_neq,eager_write_neq
+X,2,69,87,0.00146484375,0,0,0,0,0,0,0,0
+X,3,69,87,0.00146484375,0,0,0,0,0,0,0,0
+X,4,69,87,0.001708984375,80,0.00390625,38,0.015625,0,0,0,0
+Y,2,74,92,0.0018310546875,36,0.001953125,19,0.00048828125,0,0,0,0
+Y,3,74,92,0.0018310546875,77,0.00390625,34,0.015625,0,0,0,0
+Y,4,74,92,0.00274658203125,100,0.00390625,43,0.0078125,0,0,0,0

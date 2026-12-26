@@ -36,7 +36,7 @@ def make_controls(arm, off, first, second, tokenizer_dir):
         json.dump(controls, f)
 
 
-async def exercise(arm, folder, url, model):
+async def exercise(arm, folder, url, model, *, prefill=False):
     manifest = (folder / "meta.lst").read_text().splitlines()
 
     async def send(i):
@@ -64,12 +64,17 @@ async def exercise(arm, folder, url, model):
         "reverse": [batch[::-1] for batch in windows],
         "roll": [[a, b, b, a], [b, b, a, a]],
     }
+    if prefill:
+        panels = {"setup": [[a]], "E": [[a], [b]], "GE": [[a], [b], [a], [b]]}
     marker = arm / "armed"
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=150)) as session:
         for name, batches in panels.items():
             for rep, batch in enumerate(batches):
                 with marker.open("x") as f:
-                    json.dump({"arm": f"{name}{rep}"}, f)
+                    if prefill:
+                        f.write("setup" if name == "setup" else f"{name}{rep % 2}")
+                    else:
+                        json.dump({"arm": f"{name}{rep}"}, f)
                 try:
                     await asyncio.gather(*(send(i) for i in batch))
                 finally:
@@ -87,8 +92,9 @@ if __name__ == "__main__":
     play.add_argument("english", type=Path)
     play.add_argument("--url", required=True)
     play.add_argument("--model", default="Qwen/Qwen3-ASR-1.7B")
+    play.add_argument("--prefill", action="store_true", help="Serialized neighbor controls")
     opts = parser.parse_args()
     if opts.mode == "select":
         make_controls(opts.arm, *opts.runs, opts.checkpoint)
     else:
-        asyncio.run(exercise(opts.arm, opts.english, opts.url, opts.model))
+        asyncio.run(exercise(opts.arm, opts.english, opts.url, opts.model, prefill=opts.prefill))

@@ -30,7 +30,8 @@ case "${K500_ASR_PAIRED-0}" in
         }
         cp "$here/paired_step.py" "$1/device_probe.py"
         ;;
-    *) echo "K500_ASR_PAIRED must be 0 or 1" >&2; exit 2 ;;
+    prefill) cp "$here/fixed_prefill.py" "$1/device_probe.py" ;;
+    *) echo "K500_ASR_PAIRED must be 0, 1 or prefill" >&2; exit 2 ;;
 esac
 printf '\nimport device_probe\n' >> "$1/sglang_omni/model_runner/sglang_model_runner.py"
 export K100_SINGLE_PREFILL=0 K100_INLINE_AUDIO=0 K100_DISABLE_RADIX=1
