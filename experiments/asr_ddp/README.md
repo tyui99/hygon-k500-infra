@@ -149,3 +149,18 @@ python "$exp/whisper.py" "$MINICPM_CHECKPOINT" --steps 64 --native-repeat > "$PR
 python "$exp/fixed_loss.py" "$MINICPM_CHECKPOINT" > "$PRIVATE/grad.jsonl"
 python "$exp/whisper.py" "$MINICPM_CHECKPOINT" --steps 64 --native-repeat --deterministic > "$PRIVATE/deterministic.jsonl"
 ```
+
+### 确定性设置的单卡开销
+
+同一张 K500，固定上面的 Whisper 输入、初始权重和原生 foreach AdamW。A 用框架默认，D 使用上文确定性组合。两次独立进程，各臂重置种子和模型，新建优化器。前 8 步预热，整步为同步墙钟均值，含清梯度、前反向和更新，排除音频加载与留出评估。更新段取同一计时区间的设备事件中位数。
+
+[逐臂原始汇总](determinism.csv) · [交错运行脚本](determinism.py)
+
+- 64 步 ADDA 中，A 从 427.08 漂到 600.27 ms/步。保留四臂记录，时间变化的来源未确认。
+- 改为 24 步 ADDADAAD，相邻配对使 A、D 各有两次先跑。四对的整步增幅 6.46%–6.70%，按臂均值计算为 426.34 → 454.28 ms（+6.55%）。更新段为 69.61 → 73.62 ms（+5.76%）。每臂计 16 步，同一进程中的四个配对。
+- 这个差额衡量确定性配置对训练路径的成本。开关涉及多个内核，独立事件中位数不能直接从整步均值相减做因果归因。D 的四条短轮损失序列相同，A 有波动。仅在核对逐位一致时支付这项成本。
+
+```bash
+python "$exp/determinism.py" "$MINICPM_CHECKPOINT" --steps 64
+python "$exp/determinism.py" "$MINICPM_CHECKPOINT" --steps 24
+```
