@@ -23,13 +23,16 @@ def prepare_data(model_dir):
     processor = AutoProcessor.from_pretrained(model_dir, local_files_only=True)
     conversations, prefixes, train, holdout = [], [], [], []
     for lang, language in (("en", "English"), ("zh", "Chinese")):
-        rows = Path(f"{lang}.lst").read_text().splitlines()
+        manifest = Path(f"{lang}.lst").resolve(strict=True)
+        rows = manifest.read_text().splitlines()
         if len(rows) != 8:
             raise ValueError("Expected the eight pinned FLEURS samples per language")
         for i, row in enumerate(rows):
             sample, reference, audio, target = row.split("|")
             if sample != f"{lang}{i}" or reference != target:
                 raise ValueError("Unexpected FLEURS manifest")
+            if audio != sample + ".wav" or Path(audio).resolve(strict=True).parent != manifest.parent:
+                raise ValueError("Audio and FLEURS manifest must resolve to the same staged directory")
             waveform, rate = sf.read(audio, dtype="float32")
             if rate != 16000 or waveform.ndim != 1:
                 raise ValueError("Expected 16 kHz mono audio")
@@ -194,7 +197,12 @@ def run_arm(net, initial, pool, counts, train, holdout, rank, world, seed, steps
     model = DistributedDataParallel(training_model, device_ids=[torch.cuda.current_device()],
                                     bucket_cap_mb=bucket, gradient_as_bucket_view=True,
                                     broadcast_buffers=False) if world > 1 else training_model
-    optimizer = torch.optim.AdamW(net.parameters(), lr=1e-5, foreach=not fused, fused=fused)
+    if mode == "matched":
+        from matched import MatchedAdamW
+
+        optimizer = MatchedAdamW(net.parameters(), lr=1e-5)
+    else:
+        optimizer = torch.optim.AdamW(net.parameters(), lr=1e-5, foreach=not fused, fused=fused)
     g = torch.Generator().manual_seed(seed)
     train_indices = torch.tensor(train)
     losses, timings, tokens = [], [], []
@@ -332,6 +340,7 @@ def main(args):
                     "bucket128": ("bucket128", args.micro, 128, False),
                     "accum2": ("accum2", args.micro // 2, 25, False),
                     "packed": ("packed", args.micro, 25, False),
+                    "matched": ("matched", args.micro, 25, False),
                     "fused": ("fused", args.micro, 25, True),
                     "sdpa": ("sdpa", args.micro, 25, False),
                 }
@@ -357,6 +366,6 @@ if __name__ == "__main__":
     parser.add_argument("--micro", type=int, default=4)
     parser.add_argument("--steps", type=int, default=8)
     parser.add_argument("--seeds", type=int, nargs="+", default=[6101, 6301])
-    parser.add_argument("--candidates", nargs="+", choices=("packed", "bucket128", "accum2", "fused", "sdpa"),
+    parser.add_argument("--candidates", nargs="+", choices=("packed", "bucket128", "accum2", "fused", "sdpa", "matched"),
                         default=["packed", "bucket128", "accum2"])
     main(parser.parse_args())

@@ -24,6 +24,8 @@ cngpu --card dcu-k500sm-ai cap show k500-qwen3-asr-full-sft --manifest-dir "$REP
 python3 experiments/asr_ddp/summary.py
 ```
 
+**双卡训练**　Qwen3-ASR-0.6B 全参数训练，全局 batch 8。两个种子反序复测，替换 AdamW 后步时从 998.89 降至 905.87 ms（缩短 9.31%）。[配对更正、复跑命令与数值差异](experiments/asr_ddp/README.md)
+
 ## 从问题找到实验
 
 | 想验证什么 | 入口与实测结论 |
