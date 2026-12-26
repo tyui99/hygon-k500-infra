@@ -1,0 +1,14 @@
+service,decode_rows,windows,live_ties,fixed_a_second,fixed_b_windows,fixed_b_ties,fixed_b_second,graph_eager_disagreements,neighbor_intervention_disagreements,head_fixed_input_windows,layer0_diff_vs_b_anchor,head_only_shape_flips
+R5,1,14,0,14,12,12,0,0,0,0,,
+R5,2,4,0,4,3,0,3,0,0,0,,
+R5,4,10,1,10,10,0,10,0,0,0,,
+R5,7,1,0,1,1,0,1,0,0,0,,
+R5,8,43,6,43,36,36,0,0,0,0,,
+R6,1,11,0,11,8,8,0,0,0,8,8,0
+R6,2,4,0,4,3,0,3,0,0,3,3,0
+R6,3,3,0,3,3,0,3,0,0,3,3,0
+R6,4,5,2,5,4,0,4,0,0,4,4,0
+R6,5,3,1,3,3,0,3,0,0,3,3,0
+R6,6,3,1,3,3,0,3,0,0,3,3,0
+R6,7,3,1,3,3,0,3,0,0,3,3,0
+R6,8,26,3,26,17,17,0,0,0,17,0,0
