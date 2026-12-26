@@ -1,5 +1,7 @@
 # K500SM_AI 单卡语音识别与解码图重放
 
+[在线服务实测](service.md) · Qwen3-ASR-1.7B 的原生 Decode 重放、HTTP 吞吐、尾延迟和逐请求精度。
+
 在两组共用静态 KV、预构造的注意力掩码和 BF16 权重时，只把单步 Decode 从 Python eager 改为 HIP 图重放。两边均为 PyTorch + Transformers 裸模型，未接入 Omni 服务。Omni 既有 Decode 图路径的证据见[双卡服务对照](../tp2/README.md)。两条路径的收益不能相加。
 
 ## 固定轨迹的解码器

@@ -40,9 +40,13 @@ case "${K100_GRAPH_BENCH-0}" in
         export K100_DISABLE_RADIX=1 K100_FAST_RESAMPLE=1
         git -C "$work/src/omni" apply -R --check "$repo/patches/omni/mono-resample.patch"
         git -C "$work/src/hcu" apply -R --check "$repo/patches/hcu/prefill-replay.patch"
-        extra+=(--asr.engine.cuda_graph_backend_decode full
-                --asr.engine.cuda_graph_max_bs_decode 4
-                --asr.engine.cuda_graph_backend_prefill breakable
+        case "${K500_ASR_DECODE_GRAPH-1}" in
+            1) extra+=(--asr.engine.cuda_graph_backend_decode full
+                      --asr.engine.cuda_graph_max_bs_decode 4) ;;
+            0) extra+=(--asr.engine.disable_decode_cuda_graph true) ;;
+            *) echo "K500_ASR_DECODE_GRAPH must be 0 or 1" >&2; exit 2 ;;
+        esac
+        extra+=(--asr.engine.cuda_graph_backend_prefill breakable
                 --asr.engine.cuda_graph_max_bs_prefill 256
                 --asr.factory.pre_lm_cache_size_bytes 1)
         ;;
@@ -63,7 +67,16 @@ case "${K100_DISABLE_RADIX:-0}" in
     1) extra+=(--asr.engine.disable_radix_cache true) ;;
     *) echo "K100_DISABLE_RADIX must be 0 or 1" >&2; exit 2 ;;
 esac
-exec "$VIRTUAL_ENV/bin/sgl-omni" serve --model-path "$work/downloads/model" --model-name qwen3-asr \
+model_dir="$work/downloads/model"
+model_name=qwen3-asr
+if [[ -n ${K500_ASR_OVERLAY:-} ]]; then
+    [[ ${K100_GRAPH_BENCH-0} == 1 && -f "$K500_ASR_OVERLAY/device_probe.py" ]]
+    export K100_TRACE_LAYER="$K500_ASR_OVERLAY"
+    export PYTHONPATH="$K100_TRACE_LAYER:$PYTHONPATH"
+    model_dir=${K500_ASR_CHECKPOINT:?set K500_ASR_CHECKPOINT to the pinned local 1.7B checkpoint}
+    model_name=Qwen/Qwen3-ASR-1.7B
+fi
+exec "$VIRTUAL_ENV/bin/sgl-omni" serve --model-path "$model_dir" --model-name "$model_name" \
     --host 127.0.0.1 --port "${K100_PORT:-23695}" \
     --asr.engine.disable_speculative_decoding true --asr.engine.max_running_requests "$capacity" \
     --asr.engine.enable_torch_compile false --asr.engine.disable_cuda_graph "$disable_graph" \

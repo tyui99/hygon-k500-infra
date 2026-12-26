@@ -1,0 +1,73 @@
+--- a/sglang_omni/models/qwen3_asr/encoder_cuda_graph.py
++++ b/sglang_omni/models/qwen3_asr/encoder_cuda_graph.py
+@@ -182,4 +182,19 @@
+ 
+     def capture(self, bucket_size: int) -> CapturedGraph:
++        from concurrent.futures import ThreadPoolExecutor
++        from contextvars import copy_context
++
++        if not hasattr(self, "_capture_worker"):
++            self._capture_worker = ThreadPoolExecutor(max_workers=1)
++        stream = torch.cuda.current_stream(self.device)
++        inference = torch.is_inference_mode_enabled()
++
++        def record():
++            with torch.cuda.device(self.device), torch.cuda.stream(stream), torch.inference_mode(inference):
++                return self._capture_local(bucket_size)
++
++        return self._capture_worker.submit(copy_context().run, record).result()
++
++    def _capture_local(self, bucket_size: int) -> CapturedGraph:
+         """Record one graph for a bucket-sized packed input."""
+         device, dtype = self.device, self.dtype
+--- a/hcu_sglang/prefill_graph_runner.py
++++ b/hcu_sglang/prefill_graph_runner.py
+@@ -27,4 +27,5 @@
+ from sglang.srt.environ import envs
+ from hcu_sglang.prefill_graph_policy import prefill_graph_scope
++from sglang.srt.model_executor.runner_utils.prefill_graph import prefill_graph_scope as srt_prefill_scope
+ from hcu_sglang.utils.detection import is_hcu
+ 
+@@ -465,4 +466,5 @@
+         with (
+             N.set_forward_batch(forward_batch),
++            srt_prefill_scope(full_graph=self._is_full_backend, raw_num_tokens=raw_num_tokens),
+             prefill_graph_scope(
+                 full_graph=self._is_full_backend, raw_num_tokens=raw_num_tokens
+@@ -531,4 +533,5 @@
+         with (
+             N.set_forward_batch(fb),
++            srt_prefill_scope(full_graph=self._is_full_backend),
+             prefill_graph_scope(full_graph=self._is_full_backend),
+             N.forward_context(
+--- a/hcu_sglang/prefill_graph_sync.py
++++ b/hcu_sglang/prefill_graph_sync.py
+@@ -655,4 +655,7 @@
+         return SB.ScheduleBatch(
+             reqs=self.reqs[:],
++            launched_reqs=self.launched_reqs,
++            chunked_req=self.chunked_req,
++            token_to_kv_pool_allocator=self.token_to_kv_pool_allocator,
+             extend_lens=self.extend_lens,
+             prefix_lens=self.prefix_lens,
+@@ -697,9 +700,7 @@
+             dp_balance_stats=self.dp_balance_stats,
+             prefill_stats=self.prefill_stats,
+-            fpm_start_time=self.fpm_start_time,
+             forward_iter=self.forward_iter,
+             launch_ts=self.launch_ts,
+             after_idle_gap=self.after_idle_gap,
+-            split_prefill_start=self.split_prefill_start,
+             extend_num_tokens=self.extend_num_tokens,
+         )
+--- a/sglang_omni/pipeline/stage_workers.py
++++ b/sglang_omni/pipeline/stage_workers.py
+@@ -720,6 +720,8 @@
+             prepare_accelerator_environment(stage_spec, log)
+         apply_gpu_compat_env_defaults()
+         prepare_weight_share_process_compat()
++        from sglang.srt import plugins
++        plugins.load_plugins()
+         run_process(spec, ready_event, log, startup_error_channel)
+     except (KeyboardInterrupt, SystemExit) as exc:
+         destroy_torch_distributed_process_group(log)
