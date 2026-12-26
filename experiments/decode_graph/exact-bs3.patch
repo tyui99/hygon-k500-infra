@@ -1,0 +1,11 @@
+--- a/sglang_omni/scheduling/sglang_backend/server_args_builder.py
++++ b/sglang_omni/scheduling/sglang_backend/server_args_builder.py
+@@ -107,6 +107,8 @@
+         pass
+     kwargs.update(overrides)
+     normalize_decode_cuda_graph_overrides(kwargs)
++    if kwargs.get("cuda_graph_max_bs_decode") == 4 and not kwargs.get("disable_decode_cuda_graph"):
++        kwargs["cuda_graph_bs_decode"] = [1, 2, 3, 4]
+     # Existing Omni models remain eager-prefill by default. Models that have
+     # adapted SGLang's phase-specific prefill contract opt in explicitly
+     # through their generation defaults / server overrides.

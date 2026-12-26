@@ -37,8 +37,14 @@ if __name__ == "__main__":
     parser.add_argument("--url", required=True)
     parser.add_argument("--en", type=Path, required=True)
     parser.add_argument("--zh", type=Path, required=True)
+    parser.add_argument("--repeat-en32", action="store_true",
+                        help="Only run two consecutive English C32 inventories after priming")
     args = parser.parse_args()
     measure(args, "en", 8, 12, "warm")
+    if args.repeat_en32:
+        measure(args, "en", 32, 512, "en32")
+        measure(args, "en", 32, 512, "enrepeat")
+        sys.exit(0)
     for concurrency, count in [(1, 32), (8, 128), (32, 512)]:
         for language in ("en", "zh"):
             measure(args, language, concurrency, count, f"{language}{concurrency}")
