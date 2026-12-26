@@ -26,6 +26,8 @@ python3 experiments/asr_ddp/summary.py
 
 **双卡训练**　Qwen3-ASR-0.6B 全参数训练，全局 batch 8。两个种子反序复测，替换 AdamW 后步时从 998.89 降至 905.87 ms（缩短 9.31%）。[配对更正、复跑命令与数值差异](experiments/asr_ddp/README.md)
 
+**单卡推理**　[语音转写与跨模型解码](experiments/decode_graph/README.md) · Qwen3-ASR-0.6B 在 4 条公开音频上做热态交错对照，模型请求中位 1.63 → 0.80 秒，16/16 次与原生生成逐 token 一致。MiniCPM-o 目前只测了语言主干。
+
 ## 从问题找到实验
 
 | 想验证什么 | 入口与实测结论 |
