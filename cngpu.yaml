@@ -51,6 +51,7 @@ provides:
     name: K500 Qwen3-ASR full-parameter SFT diagnostic
     tasks: [training, asr, ddp, bf16, rccl, pytorch]
     repo_path: experiments/asr_ddp
+    summary: Compare single-card and two-card Qwen3-ASR training. Recompute step time, card time and update drift offline with python3 experiments/asr_ddp/summary.py from the repo root.
   - id: k500-minicpmo-tp2-serving
     kind: recipe
     type: tensor-parallel-serving

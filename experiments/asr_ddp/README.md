@@ -69,6 +69,14 @@
 
 以跨拓扑数值接近为约束时，目前保留局部 microbatch4、eager attention、原生 foreach AdamW 和 25 MiB bucket。128 MiB bucket 是数值接近且有小幅速度收益的候选；其余候选已经量化精度或资源代价。32 轮实测（含 12 轮双拓扑对照和 20 轮单因素探索）均公开聚合数据。
 
+## 离线复算
+
+从仓库根目录运行 `python3 experiments/asr_ddp/summary.py`。脚本只用 Python 标准库读取上方两个 CSV，无需模型、音频或设备。每组先取各轮步时的中位数，再计算比值。最后一列取对应种子中最大的最终更新相对 L2 差。
+
+- **固定局部形状**用单卡两次 microbatch4 作对照，衡量相同局部形状下的双卡扩展。**整批单卡**用一次 batch8 作对照，衡量从单卡整批切换到双卡的实际收益。全局 batch 均为 8。
+- **卡时比**为双卡步时 × 2 ÷ 单卡步时。大于 1 表示相同更新占用更多卡秒。它只覆盖计量步，未计入启动、排队和空闲时间。
+- `delta` 是相对步时变化，负值表示更快。每个候选只与自己所在组的 fixed 基线比较。例如 fused 步时下降 5.63%，最终更新相对 L2 差却达 0.262。bucket128 只快 1.35%，但该差值低至 1.46e-7。两项都只有一个种子。
+
 ## 复现
 
 在现有厂商 Python 3.11 / DTK 26.04 环境中，使用对应版本 torch、transformers、soundfile、safetensors。按 [公开 FLEURS 准备步骤](../../results/encoder/README.md#复现) 获取 16 条音频与 en.lst/zh.lst；在私有工作目录保存模型文件和运行输出。以下变量为实际获配设备编号、项目路径和公开资产目录。
@@ -80,18 +88,20 @@ export MODEL_DIR=/path/to/qwen3-asr-0.6b-hf
 python -c 'from huggingface_hub import snapshot_download; import os; snapshot_download("Qwen/Qwen3-ASR-0.6B-hf", revision="7f1569a48a89f3e3f4dc3a5c9d28bddd903bc76c", local_dir=os.environ["MODEL_DIR"])'
 sha256sum "$MODEL_DIR/model.safetensors"
 
-cd "$PUBLIC_AUDIO_DIR"
-# SINGLE_GPU、TWO_GPUS 在运行前设为已确认的空闲获配设备。
-HIP_VISIBLE_DEVICES="$SINGLE_GPU" CUDA_VISIBLE_DEVICES="$SINGLE_GPU" \
+# SINGLE_GPU 填一张空闲获配卡的编号，TWO_GPUS 填包含该卡的两个空闲获配编号，用逗号分隔。
+cd "${PUBLIC_AUDIO_DIR:?}" && \
+  HIP_VISIBLE_DEVICES="${SINGLE_GPU:?}" CUDA_VISIBLE_DEVICES="$SINGLE_GPU" \
   python "$REPO/experiments/asr_ddp/train.py" --model "$MODEL_DIR" --phase smoke --batch 4 --micro 2 --steps 2
 
 # 两卡进程内包含同一物理卡上的单卡对照；两种拓扑串行执行。
-HIP_VISIBLE_DEVICES="$TWO_GPUS" CUDA_VISIBLE_DEVICES="$TWO_GPUS" \
+cd "${PUBLIC_AUDIO_DIR:?}" && \
+  HIP_VISIBLE_DEVICES="${TWO_GPUS:?}" CUDA_VISIBLE_DEVICES="$TWO_GPUS" \
   python -m torch.distributed.run --nnodes=1 --nproc-per-node=2 --master-addr=127.0.0.1 --master-port=23956 \
   "$REPO/experiments/asr_ddp/train.py" --model "$MODEL_DIR" --phase parity --batch 8 --micro 4 --steps 6
 
 # 单因素性能探索，使用相同模型与输入；按获配资源及实际需求选择候选。
-HIP_VISIBLE_DEVICES="$TWO_GPUS" CUDA_VISIBLE_DEVICES="$TWO_GPUS" \
+cd "${PUBLIC_AUDIO_DIR:?}" && \
+  HIP_VISIBLE_DEVICES="${TWO_GPUS:?}" CUDA_VISIBLE_DEVICES="$TWO_GPUS" \
   python -m torch.distributed.run --nnodes=1 --nproc-per-node=2 --master-addr=127.0.0.1 --master-port=23957 \
   "$REPO/experiments/asr_ddp/train.py" --model "$MODEL_DIR" --phase tune --batch 8 --micro 4 --steps 6 \
   --seeds 6101 --candidates packed bucket128 accum2

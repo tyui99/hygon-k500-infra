@@ -2,13 +2,26 @@
 
 在海光 DCU 上复现 SGLang-Omni 语音推理，定位并发引起的转写差异，开展确定性算子、双卡通信和小规模训练优化实验。首次部署请从下方 **Qwen3-ASR-0.6B 单请求** 开始。1.7B 和 MiniCPM-o 使用各自的实验配置。
 
-**实测硬件**　[K500SM_AI](https://cngpu.org/cards/dcu-k500sm-ai/) · gfx928 · 120 CU · 64 GiB 级 · 单卡模型与双卡通信。部分兼容环境变量保留早期 K100 标识，部署前确认实际卡型。K100-AI、BW1000 未验证。
+**实测硬件**　[K500SM_AI](https://cngpu.org/cards/dcu-k500sm-ai/) · gfx928 · 120 CU · 64 GiB 级 · 单卡推理、双卡通信与全参数训练。部分兼容环境变量保留早期 K100 标识，部署前确认实际卡型。K100-AI、BW1000 未验证。
 
-本仓库提供 [CNGPU manifest](cngpu.yaml)，可在初始化好 K500 后端的 cngpu-kit 中通过本地目录发现已有能力，数据卡片合入后也可走官方同步目录。K500 后端仍在 [cngpu-kit #1](https://github.com/cngpu/cngpu-kit/pull/1) 审查中。
+## 用 CNGPU 查找 K500 实验
+
+[cngpu-kit 已合入 K500 识别](https://github.com/cngpu/cngpu-kit/pull/1)，[社区数据目录已收录双卡训练](https://github.com/cngpu/cngpu-data/pull/14)。使用包含该后端的 [Kit](https://github.com/cngpu/cngpu-kit)，在本仓库根目录执行以下查询。显式选卡只指定查询范围，查目录无需占用设备。
 
 ```sh
-cngpu --card dcu-k500sm-ai catalog --manifest-dir "$REPO" --json
+export REPO="$(pwd -P)"
 cngpu --card dcu-k500sm-ai cap search ddp --manifest-dir "$REPO" --json
+cngpu --card dcu-k500sm-ai cap show k500-qwen3-asr-full-sft --manifest-dir "$REPO" --json
+```
+
+搜索结果中，`experiments/ddp` 是频谱代理实验，`experiments/asr_ddp` 是真实模型训练。Kit 用 [本地清单](cngpu.yaml) 定位源码，用社区数据补充复现命令。若能找到条目却缺少 `snippet` 或 `verify_cmd`，先用 `cngpu --card dcu-k500sm-ai data status --json` 查看来源。默认缓存可用 `cngpu --card dcu-k500sm-ai data update --json` 更新；设置了 `CNGPU_DATA_DIR` 时优先读取该目录。
+
+### 离线复算双卡训练收益
+
+用 Python 3 读取[公开训练汇总](experiments/asr_ddp/README.md#离线复算)，比较两种单卡基线、双卡步时和最终参数更新差异。
+
+```sh
+python3 experiments/asr_ddp/summary.py
 ```
 
 ## 从问题找到实验
