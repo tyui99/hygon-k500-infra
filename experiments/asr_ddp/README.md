@@ -164,3 +164,27 @@ python "$exp/whisper.py" "$MINICPM_CHECKPOINT" --steps 64 --native-repeat --dete
 python "$exp/determinism.py" "$MINICPM_CHECKPOINT" --steps 64
 python "$exp/determinism.py" "$MINICPM_CHECKPOINT" --steps 24
 ```
+
+### 确定性配置下的原生与匹配更新
+
+[四臂数据](paired24.csv)。复用上文 MiniCPM-o 音频骨干与特征池。单张经过空闲预检的 K500，种子 6101，启用确定性算法，关闭 cuDNN benchmark。A 为原生 foreach，B 为 MatchedAdamW。ABBA 各臂重新恢复同一份初始权重、种子和全新优化器。每臂 24 次更新，先 8 步预热，再计时 16 步。每步 2 条固定顺序样本。
+
+- 每臂 24 个训练损失、留出损失、最终参数和两组矩逐项与首臂相同。逐臂不匹配张量数均为 0。
+- 对两个同配置臂取平均，整步 454.42 → 421.48 ms，缩短 7.25%，约 1.078 倍吞吐。更新区间的设备计时中位数取两臂均值，73.63 → 40.64 ms。峰值显存两臂均值 7.155 → 7.165 GiB。
+- 这一轮是同进程、固定种子的短窗口。没有覆盖训练收敛、其他模型或默认非确定性配置。复用 `whisper.py` 的 `run`，按默认四臂顺序在确定性上下文里跑 24 步。确定性开关的成本与优化器对照分轮计时，两组墙钟时间各自在组内比较。
+
+```bash
+PYTHONPATH="$exp${PYTHONPATH:+:$PYTHONPATH}" python - "$MINICPM_CHECKPOINT" <<'PY'
+import sys
+from pathlib import Path
+
+import torch
+from whisper import main
+
+torch.use_deterministic_algorithms(True)
+with torch.backends.cudnn.flags(deterministic=True, benchmark=False):
+    main(Path(sys.argv[1]), 24)
+PY
+```
+
+在 FLEURS 音频与清单目录内运行，沿用前文的 `exp`。复跑命令复用仓库的相对漂移检查，本次计时还对所有状态调用 `torch.equal` 并以损失或状态第一处不一致为停止条件。
