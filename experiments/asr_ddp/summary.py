@@ -1,8 +1,9 @@
-"""Recompute the K500 Qwen3-ASR comparisons from the published aggregate CSVs."""
+"""Recompute the K500 training and classification comparisons from the published aggregate CSVs."""
 import csv
 from collections import defaultdict
+from math import isfinite
 from pathlib import Path
-from statistics import median
+from statistics import mean, median
 
 
 def rows(name):
@@ -10,7 +11,27 @@ def rows(name):
         yield from csv.DictReader(source)
 
 
-def main():
+def show_reuse():
+    groups = defaultdict(list)
+    for row in rows("frozen_reuse.csv"):
+        groups[row["mode"]].append(row)
+
+    print("\nMiniCPM-o frozen encoder: four passes including cache fill")
+    for mode in ("head_train", "classify"):
+        arms = sorted(groups[mode], key=lambda r: int(r["arm"]))
+        if [(int(r["arm"]), r["reuse"]) for r in arms] != list(enumerate("0110")):
+            raise ValueError(f"{mode}: expected one ABBA block")
+        totals = []
+        for arm in arms:
+            times = [float(arm[f"pass{i}_ms"]) for i in range(1, 5)]
+            if int(arm["mismatch_tensors"]) or not all(isfinite(t) and t > 0 for t in times):
+                raise ValueError(f"{mode}: state mismatch or invalid timing")
+            totals.append(sum(times))
+        base, reuse = mean((totals[0], totals[3])), mean(totals[1:3])
+        print(f"{mode:12} {base:.2f} -> {reuse:.2f} ms  {base / reuse:.3f}x")
+
+
+def show_ddp():
     times = defaultdict(list)
     for run in rows("runs.csv"):
         key = (run["experiment"], run["world"], run["mode"])
@@ -41,4 +62,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    show_ddp()
+    show_reuse()

@@ -58,3 +58,21 @@ provides:
     name: K500 MiniCPM-o two-card serving recipe
     tasks: [sglang-omni, inference, tensor-parallel, replicas, rccl, asr]
     repo_path: experiments/replicas
+  - id: k500-minicpmo-frozen-audio
+    kind: recipe
+    type: frozen-encoder-reuse
+    name: K500 MiniCPM-o frozen audio encoder reuse
+    tasks: [training, inference, whisper, audio, bf16, pytorch]
+    repo_path: experiments/asr_ddp
+    summary: Compare four passes with a frozen MiniCPM-o 4.5 Whisper encoder on fixed FLEURS batches. Check pooled features and head state before comparing times.
+    snippet: python3 experiments/asr_ddp/summary.py
+    verify_cmd: 'cd "${PUBLIC_AUDIO_DIR:?}" && HIP_VISIBLE_DEVICES="${SINGLE_GPU:?}" CUDA_VISIBLE_DEVICES="$SINGLE_GPU" python "${REPO:?}/experiments/asr_ddp/frozen_reuse.py" "${MINICPM_CHECKPOINT:?}"'
+  - id: k500-bf16-decode-splits
+    kind: tool
+    type: attention-diagnostic
+    name: K500 BF16 grouped decode split replay
+    tasks: [sglang, inference, attention, bf16, triton, determinism]
+    repo_path: experiments/decode_graph
+    summary: Replay synthetic grouped decode with one row changing split count. Compare repeatability and FP64 reference error without a checkpoint or server.
+    snippet: cat experiments/decode_graph/split_replay.csv
+    verify_cmd: 'HIP_VISIBLE_DEVICES="${SINGLE_GPU:?}" CUDA_VISIBLE_DEVICES="$SINGLE_GPU" python experiments/decode_graph/split_replay.py'

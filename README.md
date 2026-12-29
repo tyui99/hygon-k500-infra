@@ -11,14 +11,16 @@
 ```sh
 export REPO="$(pwd -P)"
 cngpu --card dcu-k500sm-ai cap search ddp --manifest-dir "$REPO" --json
+cngpu --card dcu-k500sm-ai cap search whisper --manifest-dir "$REPO" --json
+cngpu --card dcu-k500sm-ai cap search attention --manifest-dir "$REPO" --json
 cngpu --card dcu-k500sm-ai cap show k500-qwen3-asr-full-sft --manifest-dir "$REPO" --json
 ```
 
-搜索结果中，`experiments/ddp` 是频谱代理实验，`experiments/asr_ddp` 是真实模型训练。Kit 用 [本地清单](cngpu.yaml) 定位源码，用社区数据补充复现命令。若能找到条目却缺少 `snippet` 或 `verify_cmd`，先用 `cngpu --card dcu-k500sm-ai data status --json` 查看来源。默认缓存可用 `cngpu --card dcu-k500sm-ai data update --json` 更新；设置了 `CNGPU_DATA_DIR` 时优先读取该目录。
+搜索结果中，`experiments/ddp` 是频谱代理实验，`experiments/asr_ddp` 是真实模型训练。Kit 优先用[本地清单](cngpu.yaml)补充社区数据。新条目的 `snippet` 可离线读取记录，`verify_cmd` 需按实验说明准备设备和依赖。若能找到条目却缺少 `snippet` 或 `verify_cmd`，先用 `cngpu --card dcu-k500sm-ai data status --json` 查看来源。默认缓存可用 `cngpu --card dcu-k500sm-ai data update --json` 更新；设置了 `CNGPU_DATA_DIR` 时优先读取该目录。
 
-### 离线复算双卡训练收益
+### 离线复算训练与推理结果
 
-用 Python 3 读取[公开训练汇总](experiments/asr_ddp/README.md#离线复算)，比较两种单卡基线、双卡步时和最终参数更新差异。
+用 Python 3 读取[公开训练汇总](experiments/asr_ddp/README.md#离线复算)，比较两种单卡基线、双卡步时和最终参数更新差异。同一命令还会复算 MiniCPM-o 冻结编码器四遍总耗时，包含首遍建缓存。
 
 ```sh
 python3 experiments/asr_ddp/summary.py
@@ -26,7 +28,14 @@ python3 experiments/asr_ddp/summary.py
 
 **双卡训练**　Qwen3-ASR-0.6B 全参数训练，全局 batch 8。两个种子反序复测，替换 AdamW 后步时从 998.89 降至 905.87 ms（缩短 9.31%）。[配对更正、复跑命令与数值差异](experiments/asr_ddp/README.md)
 
-**单卡推理**　[语音转写与跨模型解码](experiments/decode_graph/README.md) · Qwen3-ASR-0.6B 在 4 条公开音频上做热态交错对照，模型请求中位 1.63 → 0.80 秒，16/16 次与原生生成逐 token 一致。MiniCPM-o 目前只测了语言主干。
+|单卡场景|复现入口|结果与限制|
+|---|---|---|
+|MiniCPM-o 4.5 冻结音频骨干|[四遍 ABBA 数据](experiments/asr_ddp/frozen_reuse.csv) · [单卡命令](experiments/asr_ddp/README.md#冻结音频骨干后重复四遍能省多少计算)|12 条固定输入，四遍编码调用 24 → 6。分类头训练 3.880×，语种分类 3.977×。更换音频、增强、顺序或权重须重算。|
+|SGLang 解码注意力|[免权重入口](experiments/decode_graph/README.md#one-row-split-replay-on-k500) · [逐次记录](experiments/decode_graph/split_replay.csv)|合成输入，只改一行的 KV 分段。1 → 3 段时 606/2048 个 BF16 值改变，回到 1 段完全恢复。内核数值差异与转写错误率要分开测。|
+
+**单卡推理**　[语音转写与跨模型解码](experiments/decode_graph/README.md) · Qwen3-ASR-0.6B 在 4 条公开音频上做热态交错对照，模型请求中位 1.63 → 0.80 秒，16/16 次与原生生成逐 token 一致。
+
+**MiniCPM-o 4.5 双卡推理**　[TP2 与独立双副本](experiments/replicas/README.md)对照了相同容量下的转写和文本生成。
 
 ## 从问题找到实验
 

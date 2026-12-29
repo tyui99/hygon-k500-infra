@@ -39,13 +39,13 @@
 |6301|full|0.28889|0.53|0.20272|0.16|
 |6301|fixed|5.2528e-10|0.00062923|0|0.016508|
 
-固定局部形状缩小了跨拓扑漂移。fixed4 的两种子训练损失均对齐，但种子 6301 留出损失仍相差约 1.65%，未达到逐位一致。跨拓扑比较以单卡为参考。候选优化器的对照保持双卡拓扑不变。
+表中每个种子取单卡、双卡各模式的首次运行配对，第二次用于检查同配置复跑。步时仍计入两轮。固定局部形状缩小了跨拓扑漂移。fixed4 的两种子训练损失均对齐，但种子 6301 留出损失仍相差约 1.65%，未达到逐位一致。跨拓扑比较以单卡为参考。候选优化器的对照保持双卡拓扑不变。
 
 ## AdamW 更新对照
 
 保留原生 `torch._foreach_addcdiv_` 做最后的参数更新，把权重衰减、一阶矩、二阶矩和分母合并到一次 Triton 遍历中。相比[先前的单卡代理](../adamw/README.md)，完整模型的偏置、归一化向量不保证是 512 的整数倍，[内核](matched.py)加了尾块掩码。为对齐本机 foreach 舍入路径，禁用隐式乘加融合，矩更新使用显式 FMA，开方经 FP64 再转回 FP32。
 
-**只换优化器**。A 为 PyTorch foreach AdamW，B 为 `--candidates matched`。两张 K500SM_AI，25 MiB bucket，每步全局 8 条、每卡 4 条。种子 6101 为 ABBA，6301 为 BAAB。每轮重置 checkpoint 和优化器，6 步中丢弃前两步，再对每轮中位数取中位数。统计训练步包含输入、前向、反向和更新，排除编译、首次梯度快照和留出评测。
+**只换优化器**。A 为 PyTorch foreach AdamW，B 为 `--candidates matched`。两张 K500SM_AI，25 MiB bucket，每步全局 8 条、每卡 4 条。种子 6101 为 ABBA，6301 为 BAAB。每轮重置 checkpoint 和优化器，6 步中丢弃前两步，再对每轮中位数取中位数。统计训练步包含输入、前向、反向和更新，排除编译、首次梯度快照和留出评测。表中损失和参数更新差取每个种子内 A 与 B 各自的首次运行配对。
 
 |种子|整步 A → B，ms|参数更新阶段 A → B，ms|训练损失最大相对差|留出损失相对差|最终更新相对 L2 差|
 |---|---:|---:|---:|---:|---:|
@@ -191,7 +191,18 @@ PY
 
 ## 冻结音频骨干后，重复四遍能省多少计算？
 
-[复跑脚本](frozen_reuse.py) · [逐臂时间和一致性](frozen_reuse.csv)。在前文准备好的 FLEURS 目录运行 `python "$exp/frozen_reuse.py" "$MINICPM_CHECKPOINT"`。单张 K500，沿用同一份 MiniCPM-o Whisper 编码器，冻结参数并固定为 eval。取中英文各 6 条做二分类，另各 2 条留出。以固定顺序每批两条，共 6 批，重复 4 遍。训练只更新线性头，推理仅做语言分类。
+从仓库根目录执行 `python3 experiments/asr_ddp/summary.py`，末两行按任务汇总。先核对 ABBA 顺序、逐项一致性记录和四遍计时，再以每种策略两轮总耗时的均值计算比值。
+
+[复跑脚本](frozen_reuse.py) · [逐臂时间和一致性](frozen_reuse.csv)。在仓库根目录设置好下列绝对路径，沿用[固定输入](#复现)和[音频权重](#adamw-迁移检查--minicpm-o-45-音频骨干)。只暴露一张空闲获配卡。
+
+```sh
+export REPO="$(pwd -P)"
+cd "${PUBLIC_AUDIO_DIR:?}" && \
+  HIP_VISIBLE_DEVICES="${SINGLE_GPU:?}" CUDA_VISIBLE_DEVICES="$SINGLE_GPU" \
+  python "$REPO/experiments/asr_ddp/frozen_reuse.py" "${MINICPM_CHECKPOINT:?}"
+```
+
+单张 K500，沿用同一份 MiniCPM-o Whisper 编码器，冻结参数并固定为 eval。取中英文各 6 条做二分类，另各 2 条留出。以固定顺序每批两条，共 6 批，重复 4 遍。训练只更新线性头，推理仅做语言分类。
 
 |四遍合计，毫秒|每遍重新编码 A|首遍编码后复用 B|平均耗时之比|
 |---|---:|---:|---:|
