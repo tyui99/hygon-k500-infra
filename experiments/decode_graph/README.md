@@ -55,3 +55,30 @@ for model in "${ASR17:?}" "${MINI:?}"; do
   done
 done
 ```
+
+### One-row split replay on K500
+
+[Minimal script](split_replay.py) · [Numbers in call order](split_replay.csv) · [What happened in the ASR service](drift.md)
+
+**Question.** Can a different split count change BF16 grouped decode outputs with the request shape and inputs held fixed? Yes on this stack. This is a kernel-level precision observation. It does not evaluate a scheduler patch, cap selection, speed, or text quality.
+
+Run in the same SGLang environment as [the online replay](service.md) with one assigned idle card visible. The script imports the grouped decode wrapper directly. It needs neither a server nor model weights. Run without `-O` to keep the checks active.
+
+```bash
+python experiments/decode_graph/split_replay.py
+```
+
+Measured on a Hygon K500, DTK 26.04, torch 2.9.0+das.opt1.dtk2604, Triton 3.5.1 (DTK build), HCU-adapted SGLang 1.0.0. For comparison the [upstream grouped path](https://github.com/sgl-project/sglang/blob/d865d66d74e83fd5b748a836d21587e93eb9d243/python/sglang/kernels/ops/attention/decode_attention.py#L851) rounds the probability operand to V's dtype on the ordinary branch. The installed source can differ from upstream. The [PR](https://github.com/sgl-project/sglang/pull/42744) changes a scheduler bound. We force the effective count here, bypassing that scheduler.
+
+**Controls.** CPU generator with seed 6101, BF16 Q [8,16,128], K and V [656,8,128], contiguous KV positions, 82 valid positions per row, head ratio 2, page size 1, unit KV scaling and capacity 8. No sinks or logit cap. Change only the first row's split count. With 32-position alignment the tested partitions cover 82, 32+32+18 and 64+18. Other rows stay at one split. Each entry below is run twice. All four pairs had equal attention output, first-row partials and log-normalizers on repetition. The other seven rows stayed equal. The closing one-split call restored the initial output.
+
+|Row 0 splits|Different BF16 elements vs first call / 2048|Max absolute change|Differences vs FP64 attention rounded once to BF16|Max absolute error vs unrounded FP64|
+|---:|---:|---:|---:|---:|
+|1|0|0|755|0.00200421|
+|3|606|0.00390625|696|0.00190204|
+|2|417|0.001953125|736|0.00200421|
+|1 again|0|0|755|0.00200421|
+
+**Why keep two references?** The full CPU FP64 reference evaluates the entire row from the same already-rounded Q/K/V inputs. The second reference keeps the kernel's saved FP32 partial vectors and log-normalizers and only recomputes their weighted merge in FP64. Converting the latter to BF16 reproduces all 2048 native output elements at each split count. Replacing only the final merge with higher precision therefore leaves this example split-sensitive. Three splits are closer to the full reference on both reported measures for this seed. Forcing one split is not an accuracy guarantee.
+
+The script deliberately does not require any nonzero difference on a different device or version. Report the effective split counts, local function version, pre-reduction precision policy, repeat controls and both references. The script returns aggregate values only. The synthetic replay never runs a language head and cannot demonstrate a changed token. The ASR layer interventions used distinct inputs and are documented separately.
